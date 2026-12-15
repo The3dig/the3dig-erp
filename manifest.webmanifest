@@ -1,0 +1,19 @@
+{
+  "name": "The3dig ERP",
+  "short_name": "The3dig",
+  "description": "ERP de vendas, estoque e marketplaces da The3dig",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#0f172a",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "assets/icons/the3dig-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

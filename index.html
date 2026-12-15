@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="The3dig">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.5">
+  <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
+  <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, 100% local no navegador.">
+  <title>The3dig — ERP</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.1">
+</head>
+<body>
+
+  <!-- Ícones (sprite SVG local, sem dependências externas) -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+    <symbol id="i-store" viewBox="0 0 24 24"><path d="M4 10v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V10"/><path d="M3 9 5 3h14l2 6"/><path d="M3 9h18"/><path d="M9 21v-6h6v6"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="m19 6-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.4 6.36L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.4-6.36L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+    <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.59 13.41 11 3.83A2 2 0 0 0 9.59 3H4a1 1 0 0 0-1 1v5.59a2 2 0 0 0 .59 1.41l9.59 9.59a2 2 0 0 0 2.82 0l4.59-4.59a2 2 0 0 0 0-2.82Z"/><circle cx="7.5" cy="7.5" r="1.5"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-percent" viewBox="0 0 24 24"><path d="M19 5 5 19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></symbol>
+  </svg>
+
+  <div class="app">
+    <!-- ================= SIDEBAR ================= -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark"><svg class="icon"><use href="#i-grid"/></svg></span>
+        <div class="brand-text">
+          <strong>The3dig</strong>
+          <span>gestão leve</span>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Navegação principal">
+        <p class="nav-label">Operação</p>
+        <button type="button" class="nav-item is-active" data-nav="dashboard" aria-current="page">
+          <svg class="icon"><use href="#i-grid"/></svg>
+          <span>Painel</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="products">
+          <svg class="icon"><use href="#i-box"/></svg>
+          <span>Produtos <span class="nav-extra">&amp; Estoque</span></span>
+          <span class="nav-count" id="navStockCount" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="marketplaces">
+          <svg class="icon"><use href="#i-store"/></svg>
+          <span>Marketplaces</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span class="local-dot"></span>
+        <div>
+          <strong>Modo local</strong>
+          <span>Dados salvos neste navegador</span>
+        </div>
+      </div>
+      <p class="sidebar-version">v2.0.1 · HTML + CSS + JS puro</p>
+    </aside>
+
+    <!-- ================= CONTEÚDO ================= -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-context">
+          <span class="live-dot"></span>
+          <span id="todayLabel">Hoje</span>
+        </div>
+        <div class="topbar-actions">
+          <span class="save-chip" id="saveChip">
+            <svg class="icon"><use href="#i-shield"/></svg>
+            <span id="saveChipLabel">Salvo localmente</span>
+          </span>
+          <button type="button" class="icon-btn review-bell" id="reviewBell" title="Nenhuma pendência no catálogo" aria-label="Revisar pendências do catálogo" hidden>
+            <svg class="icon"><use href="#i-bell"/></svg>
+            <span class="review-bell-count" id="reviewBellCount">0</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm sound-btn" id="soundToggle" aria-pressed="true" title="Ativar ou desativar os alertas sonoros">
+            <svg class="icon"><use id="soundIconUse" href="#i-volume"/></svg>
+            <span id="soundLabel">Som ligado</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Banner global de estoque baixo -->
+        <div class="alert-banner" id="lowStockBanner" hidden role="status">
+          <span class="alert-banner-icon"><svg class="icon"><use href="#i-alert"/></svg></span>
+          <div class="alert-banner-text">
+            <strong id="bannerTitle">Estoque baixo</strong>
+            <p id="bannerText"></p>
+          </div>
+          <button type="button" class="btn btn-alert btn-sm" data-nav="products">
+            Ver estoque
+            <svg class="icon"><use href="#i-chevron"/></svg>
+          </button>
+        </div>
+
+        <!-- ================= PAINEL ================= -->
+        <section class="view is-active" data-view="dashboard">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Painel</p>
+              <h1>Resumo do dia</h1>
+              <p class="page-sub">Vendas, estoque e canais da The3dig em tempo real.</p>
+            </div>
+            <div class="head-actions">
+              <button type="button" class="btn btn-primary btn-lg" id="simulateSaleBtn">
+                <svg class="icon"><use href="#i-zap"/></svg>
+                Simular Nova Venda
+              </button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <section class="channel-dashboard" aria-labelledby="channelDashboardTitle">
+            <header class="channel-dashboard-head">
+              <div>
+                <p class="kicker">Operação por canal</p>
+                <h2 id="channelDashboardTitle">Marketplaces</h2>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-nav="marketplaces">
+                Gerenciar integrações
+                <svg class="icon"><use href="#i-chevron"/></svg>
+              </button>
+            </header>
+            <div class="channel-dashboard-grid" id="channelDashboardGrid"></div>
+          </section>
+
+          <div class="dash-grid">
+            <section class="card stock-card" id="lowStockCard">
+              <header class="card-head">
+                <div class="card-title">
+                  <span class="card-icon amber"><svg class="icon"><use href="#i-bell"/></svg></span>
+                  <div>
+                    <h2>Estoque baixo</h2>
+                    <p>Produtos que precisam de reposição</p>
+                  </div>
+                </div>
+                <div class="card-head-actions">
+                  <span class="count-pill" id="lowStockCount">0</span>
+                  <button type="button" class="icon-btn" id="testAlertBtn" title="Testar alerta visual e sonoro" aria-label="Testar alerta visual e sonoro">
+                    <svg class="icon"><use href="#i-volume"/></svg>
+                  </button>
+                </div>
+              </header>
+              <ul class="stock-list" id="lowStockList"></ul>
+              <footer class="card-foot">
+                <button type="button" class="btn btn-ghost btn-sm" data-nav="products">
+                  Gerenciar estoque
+                  <svg class="icon"><use href="#i-chevron"/></svg>
+                </button>
+              </footer>
+            </section>
+
+            <section class="card sales-card">
+              <header class="card-head">
+                <div class="card-title">
+                  <span class="card-icon green"><svg class="icon"><use href="#i-bag"/></svg></span>
+                  <div>
+                    <h2>Últimas vendas</h2>
+                    <p>Movimentações de hoje</p>
+                  </div>
+                </div>
+                <span class="count-pill soft" id="salesCount">0 hoje</span>
+              </header>
+              <ul class="sale-list" id="recentSales"></ul>
+              <footer class="card-foot">
+                <span class="foot-note" id="salesFootNote">As vendas simuladas atualizam o estoque na hora.</span>
+              </footer>
+            </section>
+          </div>
+        </section>
+
+        <!-- ================= PRODUTOS ================= -->
+        <section class="view" data-view="products">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Catálogo</p>
+              <h1>Produtos &amp; Estoque</h1>
+              <p class="page-sub" id="inventorySummary">Nenhum produto cadastrado.</p>
+            </div>
+            <div class="head-actions">
+              <button type="button" class="btn btn-danger-ghost" id="clearDemoInlineBtn" hidden>
+                <svg class="icon"><use href="#i-trash"/></svg>
+                Limpar exemplos
+              </button>
+              <button type="button" class="btn btn-ghost" id="importBtn">
+                <svg class="icon"><use href="#i-table"/></svg>
+                Importar planilha
+              </button>
+              <button type="button" class="btn btn-ghost" id="syncSheetBtn" title="Enviar alterações para o Google Sheets">
+                <svg class="icon"><use href="#i-upload"/></svg>
+                Atualizar planilha
+              </button>
+              <button type="button" class="btn btn-ghost" id="exportBtn">
+                <svg class="icon"><use href="#i-download"/></svg>
+                Exportar
+              </button>
+              <button type="button" class="btn btn-primary" id="newProductBtn">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                Novo produto
+              </button>
+            </div>
+          </div>
+
+          <section class="catalog-review" id="catalogReview" hidden>
+            <div class="catalog-review-icon">
+              <svg class="icon"><use href="#i-alert"/></svg>
+            </div>
+            <div class="catalog-review-copy">
+              <strong>Revisão manual do catálogo</strong>
+              <p id="catalogReviewText">Há dados que precisam da sua confirmação.</p>
+            </div>
+            <button type="button" class="btn btn-alert btn-sm" id="reviewCatalogBtn">
+              <svg class="icon"><use href="#i-pencil"/></svg>
+              Revisar pendências
+            </button>
+          </section>
+
+          <div class="card table-card">
+            <div class="table-toolbar">
+              <label class="search">
+                <svg class="icon"><use href="#i-search"/></svg>
+                <input type="search" id="productSearch" placeholder="Buscar por nome ou SKU…" autocomplete="off" aria-label="Buscar produtos">
+              </label>
+              <span class="muted small" id="productCount">0 produtos</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Produto</th>
+                    <th class="num col-cost">Custo</th>
+                    <th>Preço / Piso 20%</th>
+                    <th class="col-suggest">Sugerido / De</th>
+                    <th>Estoque</th>
+                    <th class="actions-col"><span class="sr-only">Ações</span></th>
+                  </tr>
+                </thead>
+                <tbody id="productsTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <p class="backup-note">
+            <svg class="icon"><use href="#i-shield"/></svg>
+            Os dados ficam no LocalStorage deste navegador. Exporte um backup em JSON antes de trocar de computador.
+          </p>
+        </section>
+
+        <!-- ================= MARKETPLACES ================= -->
+        <section class="view" data-view="marketplaces">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Canais</p>
+              <h1>Marketplaces</h1>
+              <p class="page-sub" id="marketSummary">0 de 6 canais conectados.</p>
+            </div>
+            <div class="head-actions">
+              <span class="secure-chip">
+                <svg class="icon"><use href="#i-lock"/></svg>
+                Chaves salvas apenas neste navegador
+              </span>
+            </div>
+          </div>
+
+          <div class="market-grid" id="marketGrid"></div>
+
+          <div class="info-strip">
+            <span class="info-strip-icon"><svg class="icon"><use href="#i-sliders"/></svg></span>
+            <div>
+              <strong>Pronto para integrar</strong>
+              <p>Cadastre Client ID, Client Secret e Access Token de cada canal. A sincronização abaixo é simulada nesta versão — depois basta plugar as chamadas oficiais de cada API.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= MODAL PRODUTO ================= -->
+  <dialog class="modal modal-product" id="productDialog" aria-labelledby="productDialogTitle">
+    <form id="productForm" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="modal-kicker">Produto</p>
+          <h2 id="productDialogTitle">Novo produto</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="productDialog" aria-label="Fechar">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </header>
+
+      <div class="modal-tabs" role="tablist" aria-label="Seções do produto">
+        <button type="button" class="modal-tab is-active" data-product-tab="basic" role="tab" aria-selected="true">Cadastro</button>
+        <button type="button" class="modal-tab" data-product-tab="pricing" role="tab" aria-selected="false">Precificação</button>
+      </div>
+
+      <div class="modal-body">
+        <input type="hidden" id="productId">
+
+        <section class="modal-panel" data-product-panel="basic">
+          <div class="field-row">
+            <label class="field">
+              <span>SKU</span>
+              <input type="text" id="productSku" maxlength="40" placeholder="EX: FON-001" autocomplete="off" spellcheck="false" required>
+            </label>
+            <label class="field">
+              <span>Nome do produto</span>
+              <input type="text" id="productName" maxlength="90" placeholder="Ex: Fone Bluetooth Pulse" autocomplete="off" required>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Preço de custo (R$)</span>
+              <input type="text" id="productCost" inputmode="decimal" placeholder="0,00" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Preço de venda (R$)</span>
+              <input type="text" id="productPrice" inputmode="decimal" placeholder="0,00" autocomplete="off" required>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Qtd. em estoque</span>
+              <input type="text" id="productStock" inputmode="numeric" placeholder="0" autocomplete="off" required>
+            </label>
+            <label class="field">
+              <span>Estoque mínimo</span>
+              <input type="text" id="productMinStock" inputmode="numeric" placeholder="5" autocomplete="off">
+            </label>
+          </div>
+          <p class="field-warning" id="productPriceWarning" hidden></p>
+          <p class="form-hint">O alerta visual e sonoro dispara quando o estoque fica igual ou abaixo do mínimo.</p>
+        </section>
+
+        <section class="modal-panel" data-product-panel="pricing" hidden>
+          <div class="field-row">
+            <label class="field">
+              <span>Canal de referência</span>
+              <select id="productChannel"></select>
+            </label>
+            <label class="field">
+              <span>Preço da concorrência (R$)</span>
+              <input type="text" id="productCompetition" inputmode="decimal" placeholder="Ex: 199,90" autocomplete="off">
+            </label>
+          </div>
+          <label class="field">
+            <span>Link do anúncio concorrente <em>(opcional)</em></span>
+            <input type="text" id="productCompetitionUrl" maxlength="500" placeholder="https://…" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="competition-tools">
+            <button type="button" class="btn btn-ghost btn-sm" id="competitionSearchBtn">
+              <svg class="icon"><use href="#i-search"/></svg>
+              Buscar concorrência na web
+            </button>
+            <span class="muted small">Abre o Google Shopping com o nome do produto. Copie o menor preço e cole no campo acima.</span>
+          </div>
+          <div class="pricing-preview" id="pricingPreview"></div>
+          <div class="channel-floors" id="channelFloors"></div>
+          <p class="form-hint">O piso de 20% considera custo + comissão + tarifa fixa do canal. O preço sugerido fica logo abaixo da concorrência, sem furar esse piso.</p>
+        </section>
+
+        <p class="form-error" id="productFormError" role="alert"></p>
+      </div>
+
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog="productDialog">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="productSubmitBtn">Salvar produto</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ================= MODAL MARKETPLACE ================= -->
+  <dialog class="modal" id="marketDialog" aria-labelledby="marketDialogTitle">
+    <form id="marketForm" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="modal-kicker">Integração</p>
+          <h2 id="marketDialogTitle">Configurar canal</h2>
+          <p class="modal-sub" id="marketDialogSub"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="marketDialog" aria-label="Fechar">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <input type="hidden" id="marketId">
+
+        <p class="modal-section-label">Taxas reais do canal</p>
+        <div class="field-row">
+          <label class="field">
+            <span>Comissão (%)</span>
+            <input type="text" id="marketCommission" inputmode="decimal" placeholder="Ex: 14" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Tarifa fixa por unidade (R$)</span>
+            <input type="text" id="marketFixedFee" inputmode="decimal" placeholder="Ex: 6,50" autocomplete="off">
+          </label>
+        </div>
+        <p class="form-hint">
+          Piso de 20% = (custo + tarifa fixa) ÷ (1 − comissão% − 20%). Ajuste os valores conforme o seu contrato real.
+        </p>
+        <div class="modal-divider"></div>
+        <p class="modal-section-label">Credenciais da API <em>(opcional)</em></p>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Apelido da conta</span>
+            <input type="text" id="marketAccount" maxlength="60" placeholder="Ex: Loja Principal" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Ambiente</span>
+            <select id="marketEnvironment">
+              <option value="production">Produção</option>
+              <option value="sandbox">Sandbox (testes)</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Client ID</span>
+            <input type="text" id="marketClientId" class="mono" maxlength="120" placeholder="App ID / Client ID" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>Client Secret</span>
+            <input type="password" id="marketClientSecret" class="mono" maxlength="200" placeholder="••••••••••••" autocomplete="new-password">
+          </label>
+        </div>
+        <label class="field">
+          <span>Access Token <em>(opcional nesta etapa)</em></span>
+          <input type="password" id="marketAccessToken" class="mono" maxlength="500" placeholder="Cole aqui o token de acesso quando tiver" autocomplete="new-password">
+        </label>
+        <div class="security-note">
+          <svg class="icon"><use href="#i-lock"/></svg>
+          <p>Nada é enviado para a internet. As chaves ficam no LocalStorage deste navegador — evite usar em computador compartilhado.</p>
+        </div>
+        <p class="form-error" id="marketFormError" role="alert"></p>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-danger-ghost" id="clearMarketBtn" hidden>Limpar chaves</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" data-close-dialog="marketDialog">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Salvar configurações</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ================= MODAL IMPORTAÇÃO ================= -->
+  <dialog class="modal modal-wide" id="importDialog" aria-labelledby="importDialogTitle">
+    <header class="modal-head">
+      <div>
+        <p class="modal-kicker">Dados</p>
+        <h2 id="importDialogTitle">Importar catálogo</h2>
+        <p class="modal-sub">Cole a planilha do Google Sheets, envie um CSV ou restaure um backup JSON.</p>
+      </div>
+      <button type="button" class="icon-btn" data-close-dialog="importDialog" aria-label="Fechar">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </header>
+
+    <div class="modal-tabs" role="tablist" aria-label="Origem dos dados">
+      <button type="button" class="modal-tab is-active" data-import-tab="sheet" role="tab" aria-selected="true">Planilha</button>
+      <button type="button" class="modal-tab" data-import-tab="backup" role="tab" aria-selected="false">Backup JSON</button>
+    </div>
+
+    <div class="modal-body">
+      <section class="modal-panel" data-import-panel="sheet">
+        <div class="import-steps">
+          <div class="import-step">
+            <span>1</span>
+            <p><strong>Copie do Google Sheets</strong> as colunas de nome, SKU, custo e estoque.</p>
+          </div>
+          <div class="import-step">
+            <span>2</span>
+            <p><strong>Cole abaixo</strong> com cabeçalho. Também aceita CSV separado por vírgula ou ponto e vírgula.</p>
+          </div>
+          <div class="import-step">
+            <span>3</span>
+            <p><strong>Confira a prévia</strong> e escolha se quer atualizar ou substituir o catálogo.</p>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Dados da planilha</span>
+          <textarea id="sheetPaste" rows="8" placeholder="nome;sku;custo;estoque&#10;Fone Bluetooth;FON-001;85,00;12&#10;Capa iPhone 15;CAP-015;12,00;40" spellcheck="false"></textarea>
+        </label>
+
+        <div class="import-actions">
+          <label class="btn btn-ghost btn-sm" for="sheetFile">
+            <svg class="icon"><use href="#i-upload"/></svg>
+            Escolher CSV
+          </label>
+          <input type="file" id="sheetFile" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden>
+          <button type="button" class="btn btn-soft btn-sm" id="parseSheetBtn">
+            <svg class="icon"><use href="#i-search"/></svg>
+            Analisar dados
+          </button>
+          <span class="muted small" id="sheetFileName"></span>
+        </div>
+
+        <div class="import-preview" id="sheetPreview" hidden></div>
+
+        <fieldset class="import-mode">
+          <legend>Como importar</legend>
+          <label>
+            <input type="radio" name="importMode" value="merge" checked>
+            <span><strong>Adicionar/atualizar por SKU</strong><em>Mantém os produtos atuais e atualiza os SKUs iguais.</em></span>
+          </label>
+          <label>
+            <input type="radio" name="importMode" value="replace">
+            <span><strong>Substituir catálogo</strong><em>Remove os produtos atuais e usa somente a planilha.</em></span>
+          </label>
+        </fieldset>
+
+        <p class="form-error" id="importSheetError" role="alert"></p>
+
+        <div class="import-submit-row">
+          <button type="button" class="btn btn-primary" id="importSheetBtn" disabled>
+            <svg class="icon"><use href="#i-upload"/></svg>
+            Importar planilha
+          </button>
+        </div>
+      </section>
+
+      <section class="modal-panel" data-import-panel="backup" hidden>
+        <div class="backup-restore">
+          <span class="backup-restore-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
+          <div>
+            <strong>Restaurar backup JSON</strong>
+            <p>Use o arquivo gerado pelo botão Exportar. A restauração substitui produtos, vendas e configurações atuais.</p>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost" id="chooseBackupBtn">
+          <svg class="icon"><use href="#i-upload"/></svg>
+          Escolher arquivo JSON
+        </button>
+
+        <div class="modal-divider"></div>
+        <p class="modal-section-label">Banco central Supabase <em>(recomendado)</em></p>
+        <div class="field-row">
+          <label class="field">
+            <span>Project URL</span>
+            <input type="text" id="supabaseUrl" maxlength="500" placeholder="https://xxxxx.supabase.co" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>Anon / Publishable key</span>
+            <input type="password" id="supabaseAnonKey" maxlength="2000" placeholder="eyJ..." autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="supabase-actions">
+          <button type="button" class="btn btn-soft btn-sm" id="testSupabaseBtn">
+            Testar conexão
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" id="pushSupabaseBtn">
+            Enviar ERP → Supabase
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="pullSupabaseBtn">
+            Buscar Supabase → ERP
+          </button>
+        </div>
+
+        <div class="modal-divider"></div>
+        <p class="modal-section-label">Sincronização com Google Sheets <em>(opcional)</em></p>
+        <label class="field">
+          <span>URL do Apps Script implantado</span>
+          <input type="text" id="sheetSyncUrl" maxlength="1000" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false">
+        </label>
+        <p class="form-hint">Configure um Apps Script que recebe os dados em JSON e atualiza a aba Mercado Livre. Sem a URL, o ERP baixa um CSV para importar manualmente.</p>
+        <button type="button" class="btn btn-soft btn-sm" id="saveSheetSyncBtn">
+          <svg class="icon"><use href="#i-upload"/></svg>
+          Configurar sincronização
+        </button>
+      </section>
+
+      <div class="danger-zone">
+        <div class="danger-zone-text">
+          <strong>Dados de exemplo</strong>
+          <p id="demoZoneText">Remova os produtos fictícios criados para demonstração. Seus produtos reais não são afetados.</p>
+        </div>
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="clearDemoBtn">
+          <svg class="icon"><use href="#i-trash"/></svg>
+          Limpar dados de teste
+        </button>
+      </div>
+    </div>
+
+    <footer class="modal-foot">
+      <span class="foot-note">Nada é enviado para a internet.</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost" data-close-dialog="importDialog">Fechar</button>
+    </footer>
+  </dialog>
+
+  <input type="file" id="importFile" accept=".json,application/json" hidden>
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <noscript>
+    <p class="noscript">Este sistema precisa de JavaScript ativado para funcionar.</p>
+  </noscript>
+
+  <script src="assets/js/store.js?v=2.0.1"></script>
+  <script src="assets/js/importer.js?v=2.0.1"></script>
+  <script src="assets/js/ui.js?v=2.0.1"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.1"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.5"></script>
+  <script src="assets/js/app.js?v=2.0.5"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js?v=2.0.5').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

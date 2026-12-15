@@ -1,0 +1,149 @@
+/* The3dig ERP — Supabase REST sync (pure JavaScript) */
+(function () {
+  'use strict';
+
+  function config() {
+    const settings = window.ERP.Store.state.settings;
+    const url = String(settings.supabaseUrl || '').trim().replace(/\/$/, '');
+    const key = String(settings.supabaseAnonKey || '').trim();
+    if (!url || !/^https:\/\//i.test(url) || !key) {
+      return null;
+    }
+    return { url, key };
+  }
+
+  function headers(cfg) {
+    return {
+      apikey: cfg.key,
+      Authorization: `Bearer ${cfg.key}`,
+      'Content-Type': 'application/json'
+    };
+  }
+
+  async function request(path, options) {
+    const cfg = config();
+    if (!cfg) throw new Error('Configure a URL e a anon key do Supabase primeiro.');
+    const response = await fetch(`${cfg.url}/rest/v1/${path}`, {
+      ...options,
+      headers: { ...headers(cfg), ...(options && options.headers ? options.headers : {}) }
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Supabase ${response.status}: ${text || response.statusText}`);
+    }
+    if (response.status === 204) return null;
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  function productRow(product) {
+    return {
+      id: product.id,
+      sku: product.sku,
+      name: product.name,
+      cost: Number(product.cost || 0),
+      price: Number(product.price || 0),
+      stock: Number(product.stock || 0),
+      min_stock: Number(product.minStock || 0),
+      competition_price: product.competitionPrice == null ? null : Number(product.competitionPrice),
+      competition_url: product.competitionUrl || '',
+      channel: product.channel || 'mercadolivre',
+      demo: product.demo === true,
+      created_at: product.createdAt || new Date().toISOString(),
+      updated_at: product.updatedAt || new Date().toISOString()
+    };
+  }
+
+  async function pushProducts() {
+    const products = window.ERP.Store.state.products.map(productRow);
+    if (!products.length) throw new Error('Não há produtos para enviar.');
+    await request('products?on_conflict=sku', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(products)
+    });
+    return products.length;
+  }
+
+  async function pullProducts() {
+    const rows = await request('products?select=*&order=sku.asc', { method: 'GET' });
+    const products = (rows || []).map((row) => ({
+      id: row.id,
+      sku: row.sku,
+      name: row.name,
+      cost: Number(row.cost || 0),
+      price: Number(row.price || 0),
+      stock: Number(row.stock || 0),
+      minStock: Number(row.min_stock || 5),
+      competitionPrice: row.competition_price == null ? null : Number(row.competition_price),
+      competitionUrl: row.competition_url || '',
+      channel: row.channel || 'mercadolivre',
+      demo: row.demo === true,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }));
+
+    return window.ERP.Store.importProducts(products, { mode: 'replace' });
+  }
+
+  async function pushSales() {
+    const sales = window.ERP.Store.state.sales.map((sale) => ({
+      id: sale.id,
+      sale_at: sale.at,
+      channel: sale.channel || null,
+      channel_id: sale.channelId || null,
+      items: sale.items || [],
+      total: Number(sale.total || 0),
+      profit: sale.profit == null ? null : Number(sale.profit),
+      margin_pct: sale.marginPct == null ? null : Number(sale.marginPct),
+      demo: sale.demo === true
+    }));
+
+    if (sales.length) {
+      await request('sales?on_conflict=id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(sales)
+      });
+    }
+    return sales.length;
+  }
+
+  async function pushMarketplaces() {
+    const marketplaces = Object.entries(window.ERP.Store.state.marketplaces).map(([id, config]) => ({
+      id,
+      enabled: config.enabled === true,
+      commission_pct: Number((config.fees && config.fees.commissionPct) || 0),
+      fixed_fee: Number((config.fees && config.fees.fixedFee) || 0),
+      account: (config.credentials && config.credentials.account) || null,
+      environment: (config.credentials && config.credentials.environment) || null,
+      updated_at: config.updatedAt || new Date().toISOString()
+    }));
+
+    await request('marketplaces?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(marketplaces)
+    });
+    return marketplaces.length;
+  }
+
+  async function pushAll() {
+    const products = await pushProducts();
+    const sales = await pushSales();
+    const marketplaces = await pushMarketplaces();
+    await request('sync_meta?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString(), last_pull: null, schema_version: 2 }])
+    });
+    return { products, sales, marketplaces };
+  }
+
+  async function testConnection() {
+    await request('products?select=sku&limit=1', { method: 'GET' });
+    return true;
+  }
+
+  window.ERP.SupabaseSync = { config, testConnection, pushProducts, pushSales, pushMarketplaces, pushAll, pullProducts };
+})();

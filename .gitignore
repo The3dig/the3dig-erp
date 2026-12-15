@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Local backups and credentials
+*.json.backup
+*.env
+.env*
