@@ -1587,6 +1587,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 .channel-status.tone-red { background: var(--red-soft); color: var(--red); }
 .channel-status.tone-green { background: var(--green-soft); color: var(--green); }
+.channel-status.tone-amber { background: var(--amber-soft); color: #b45309; }
 .channel-status.tone-gray { background: #f1f5f9; color: var(--muted); }
 .channel-status .dot { width: 5px; height: 5px; }
 

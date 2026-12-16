@@ -239,7 +239,8 @@
     const out = {};
     MARKETPLACES.forEach((market) => {
       out[market.id] = {
-        enabled: true,
+        enabled: false,
+        apiConnected: false,
         credentials: normalizeCredentials(null),
         fees: defaultFees(market.id),
         updatedAt: null,
@@ -256,8 +257,10 @@
       const src = raw[market.id];
       if (!src || typeof src !== 'object') return;
       const credentials = normalizeCredentials(src.credentials);
+      const apiConnected = src.apiConnected === true;
       base[market.id] = {
-        enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
+        enabled: apiConnected && src.enabled !== false,
+        apiConnected,
         credentials,
         fees: src.fees ? normalizeFees(src.fees) : defaultFees(market.id),
         updatedAt: validIso(src.updatedAt),
@@ -686,25 +689,21 @@
   function marketplaceStatus(id) {
     const config = state && state.marketplaces ? state.marketplaces[id] : null;
     if (!config) {
-      return { key: 'disconnected', label: 'Sem integração', tone: 'gray' };
+      return { key: 'disconnected', label: 'Não conectado', tone: 'gray' };
     }
 
-    const credentials = config.credentials;
-    if (hasFullCredentials(credentials)) {
+    const apiConnected = config.apiConnected === true;
+    if (apiConnected) {
       return config.enabled
         ? { key: 'connected', label: 'API conectada', tone: 'green' }
-        : { key: 'paused', label: 'API configurada', tone: 'amber' };
+        : { key: 'paused', label: 'API pausada', tone: 'amber' };
     }
 
-    if (config.enabled) {
-      return { key: 'operating', label: 'Ativo no ERP', tone: 'green' };
+    if (hasAnyCredentials(config.credentials)) {
+      return { key: 'pending', label: 'Integração pendente', tone: 'amber' };
     }
 
-    if (hasAnyCredentials(credentials)) {
-      return { key: 'incomplete', label: 'Credenciais incompletas', tone: 'blue' };
-    }
-
-    return { key: 'disconnected', label: 'Sem integração', tone: 'gray' };
+    return { key: 'disconnected', label: 'Não conectado', tone: 'gray' };
   }
 
   function lowStock() {
@@ -820,11 +819,7 @@
 
   function connectedCount() {
     if (!state) return 0;
-    return MARKETPLACES.filter((market) => {
-      const config = state.marketplaces[market.id];
-      const status = marketplaceStatus(market.id);
-      return Boolean(config && (config.enabled || status.key === 'connected'));
-    }).length;
+    return MARKETPLACES.filter((market) => marketplaceStatus(market.id).key === 'connected').length;
   }
 
   function simulateSale() {
@@ -1294,7 +1289,9 @@
     setMarketplaceEnabled(id, enabled) {
       const config = state.marketplaces[id];
       if (!config) return { ok: false, reason: 'not-found' };
-      const status = marketplaceStatus(id);
+      if (enabled && marketplaceStatus(id).key !== 'connected') {
+        return { ok: false, reason: 'not-connected' };
+      }
 
       config.enabled = Boolean(enabled);
       config.updatedAt = new Date().toISOString();

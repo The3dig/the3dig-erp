@@ -406,11 +406,6 @@
       return;
     }
 
-    if (target.closest('#simulateSaleBtn')) {
-      handleSimulateSale();
-      return;
-    }
-
     if (target.closest('#testAlertBtn')) {
       handleTestAlert();
       return;
@@ -745,9 +740,11 @@
         tone: 'blue'
       }),
       kpiCard({
-        label: 'Canais conectados',
+        label: 'Canais conectados (API)',
         value: `${connected}/${MARKETPLACES.length}`,
-        sub: connected === 1 ? '1 canal ativo' : `${connected} canais ativos`,
+        sub: connected === 0
+          ? 'Nenhuma API conectada'
+          : (connected === 1 ? '1 canal com API ativa' : `${connected} canais com API ativa`),
         icon: 'i-store',
         tone: 'amber'
       })
@@ -813,15 +810,15 @@
       els.recentSales.innerHTML = `
         <li class="sales-empty">
           <span class="sales-empty-icon"><svg class="icon"><use href="#i-bag"/></svg></span>
-          <strong>Nenhuma venda hoje</strong>
-          <p>Clique em “Simular Nova Venda” para testar.</p>
+          <strong>Nenhuma venda registrada hoje</strong>
+          <p>As vendas aparecerão aqui quando os canais estiverem conectados via API oficial.</p>
         </li>
       `;
     }
 
     els.salesFootNote.textContent = sales.length
       ? `Total do dia: ${utils.formatMoney(totals.revenue)} · lucro ${utils.formatMoney(totals.profit)} (${utils.formatNumber(totals.marginPct)}%) · ${plural(totals.items, 'item', 'itens')} · ${plural(inventory.products, 'produto', 'produtos')} no catálogo`
-      : 'As vendas simuladas atualizam o estoque na hora.';
+      : 'Sem canais conectados via API, as vendas ficam em zero.';
   }
 
   function configEnabled(channelId) {
@@ -836,18 +833,19 @@
       const metrics = Store.channelDashboard(market.id);
       const hasAttention = metrics.attention > 0;
       const hasProducts = metrics.products > 0;
-      const active = metrics.status.key === 'connected' || metrics.status.key === 'operating' || configEnabled(market.id);
-      const connected = metrics.status.key === 'connected';
-      const tone = hasAttention ? 'red' : (active ? 'green' : 'gray');
+      const status = metrics.status;
+      const connected = status.key === 'connected';
+      const pending = status.key === 'pending' || status.key === 'paused';
+      const tone = hasAttention ? 'red' : (connected ? 'green' : (pending ? 'amber' : 'gray'));
       const statusLabel = hasAttention
         ? `${metrics.attention} ${metrics.attention === 1 ? 'atenção' : 'atenções'}`
-        : (connected ? 'API conectada' : (active ? 'Ativo no ERP' : 'Sem integração'));
+        : (connected ? 'API conectada' : (pending ? 'Integração pendente' : 'Não conectado'));
 
       const issues = [];
       if (metrics.missingCost) issues.push(`${metrics.missingCost} sem custo`);
       if (metrics.belowFloor) issues.push(`${metrics.belowFloor} abaixo do piso`);
       if (metrics.low) issues.push(`${metrics.low} estoque baixo`);
-      if (!connected && hasProducts && metrics.status.key === 'disconnected') issues.push('API oficial pendente');
+      if (!connected) issues.push('API não conectada');
 
       const issueText = issues.length
         ? issues.join(' · ')
@@ -1937,7 +1935,7 @@
 
   function renderMarketplaces() {
     const connected = Store.connectedCount();
-    els.marketSummary.textContent = `${connected} de ${MARKETPLACES.length} canais conectados.`;
+    els.marketSummary.textContent = `${connected} de ${MARKETPLACES.length} canais conectados via API.`;
 
     els.marketGrid.innerHTML = MARKETPLACES.map((market) => {
       const config = Store.state.marketplaces[market.id];
@@ -2053,13 +2051,12 @@
     const wantsEnabled = input.checked;
     const status = Store.marketplaceStatus(marketId);
 
-    if (wantsEnabled && (status.key === 'disconnected' || status.key === 'incomplete')) {
+    if (wantsEnabled && status.key !== 'connected') {
       input.checked = false;
       Toast.warning(
-        'Configure as chaves primeiro',
-        `Informe Client ID e Client Secret (ou um Access Token) para ativar ${market.name}.`
+        'Canal não conectado',
+        `${market.name} não tem a API oficial autenticada. Salvar chaves não ativa o canal.`
       );
-      openMarketDialog(marketId, { focusCredentials: true });
       return;
     }
 
@@ -2072,9 +2069,9 @@
 
     renderAll();
     Toast.success(
-      wantsEnabled ? 'Canal ativado' : 'Canal pausado',
+      wantsEnabled ? 'Canal retomado' : 'Canal pausado',
       wantsEnabled
-        ? `${market.name} está conectado e pronto para sincronizar.`
+        ? `${market.name} voltou a sincronizar pela API conectada.`
         : `${market.name} foi pausado, sem perder as chaves.`
     );
   }
@@ -2125,16 +2122,14 @@
     queueAutoSync();
 
     if (result.full) {
-      Toast.success(
-        'Canal atualizado',
-        Store.marketplaceStatus(marketId).key === 'connected'
-          ? `${market.name} segue conectado com as novas taxas.`
-          : `Taxas salvas. Ative o canal pelo interruptor para conectar ${market.name}.`
+      Toast.info(
+        'Chaves e taxas salvas',
+        `${market.name} continua como integração pendente: a API oficial ainda não foi autenticada nem validada.`
       );
     } else if (result.hasAny) {
       Toast.warning(
         'Taxas salvas',
-        'As credenciais estão incompletas. Informe Client ID + Client Secret ou um Access Token para conectar.'
+        'As credenciais estão incompletas e o canal continua sem conexão com a API oficial.'
       );
     } else {
       Toast.success(

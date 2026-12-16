@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.16">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.17">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.16">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.17">
 </head>
 <body class="auth-pending">
 
@@ -109,7 +109,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.16 · Senha + Estoque + Logos</p>
+      <p class="sidebar-version">v2.0.17 · Senha + Estoque + Logos</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -159,13 +159,7 @@
             <div>
               <p class="kicker">Painel</p>
               <h1>Resumo do dia</h1>
-              <p class="page-sub">Vendas, estoque e canais da The3dig em tempo real.</p>
-            </div>
-            <div class="head-actions">
-              <button type="button" class="btn btn-primary btn-lg" id="simulateSaleBtn">
-                <svg class="icon"><use href="#i-zap"/></svg>
-                Simular Nova Venda
-              </button>
+              <p class="page-sub">Vendas e estoque reais. Canal só aparece conectado com a API oficial ativa.</p>
             </div>
           </div>
 
@@ -224,7 +218,7 @@
               </header>
               <ul class="sale-list" id="recentSales"></ul>
               <footer class="card-foot">
-                <span class="foot-note" id="salesFootNote">As vendas simuladas atualizam o estoque na hora.</span>
+                <span class="foot-note" id="salesFootNote">Vendas reais dos canais conectados via API.</span>
               </footer>
             </section>
           </div>
@@ -313,7 +307,7 @@
             <div>
               <p class="kicker">Canais</p>
               <h1>Marketplaces</h1>
-              <p class="page-sub" id="marketSummary">0 de 6 canais conectados.</p>
+              <p class="page-sub" id="marketSummary">0 de 6 canais conectados via API.</p>
             </div>
             <div class="head-actions">
               <span class="secure-chip">
@@ -326,10 +320,10 @@
           <div class="market-grid" id="marketGrid"></div>
 
           <div class="info-strip">
-            <span class="info-strip-icon"><svg class="icon"><use href="#i-sliders"/></svg></span>
+            <span class="info-strip-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
             <div>
-              <strong>Pronto para integrar</strong>
-              <p>Cadastre Client ID, Client Secret e Access Token de cada canal. A sincronização abaixo é simulada nesta versão — depois basta plugar as chamadas oficiais de cada API.</p>
+              <strong>Integração oficial com as APIs ainda pendente</strong>
+              <p>Nenhum canal está conectado agora. Ter chaves salvas não significa estar conectado: o status só fica verde quando a API oficial do marketplace é autenticada e responde. Até lá, o painel mostra vendas e pedidos como zero, sem números simulados.</p>
             </div>
           </div>
         </section>
@@ -676,17 +670,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.16"></script>
-  <script src="assets/js/importer.js?v=2.0.16"></script>
-  <script src="assets/js/ui.js?v=2.0.16"></script>
-  <script src="assets/js/auth.js?v=2.0.16"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.16"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.16"></script>
-  <script src="assets/js/app.js?v=2.0.16"></script>
+  <script src="assets/js/store.js?v=2.0.17"></script>
+  <script src="assets/js/importer.js?v=2.0.17"></script>
+  <script src="assets/js/ui.js?v=2.0.17"></script>
+  <script src="assets/js/auth.js?v=2.0.17"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.17"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.17"></script>
+  <script src="assets/js/app.js?v=2.0.17"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.16', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.17', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
