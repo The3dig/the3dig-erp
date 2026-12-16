@@ -19,6 +19,7 @@
       short: 'ML',
       bg: '#FFE600',
       fg: '#2D3277',
+      logo: 'assets/icons/markets/mercadolivre.png',
       description: 'Maior marketplace da América Latina'
     },
     {
@@ -27,6 +28,7 @@
       short: 'S',
       bg: '#EE4D2D',
       fg: '#FFFFFF',
+      logo: 'assets/icons/markets/shopee.png',
       description: 'Vendas rápidas e cupons'
     },
     {
@@ -35,6 +37,7 @@
       short: 'a',
       bg: '#232F3E',
       fg: '#FF9900',
+      logo: 'assets/icons/markets/amazon.png',
       description: 'Alcance nacional e global'
     },
     {
@@ -43,6 +46,7 @@
       short: 'M',
       bg: '#0086FF',
       fg: '#FFFFFF',
+      logo: 'assets/icons/markets/magalu.png',
       description: 'Varejo brasileiro'
     },
     {
@@ -51,6 +55,7 @@
       short: 'SH',
       bg: '#111111',
       fg: '#FFFFFF',
+      logo: 'assets/icons/markets/shein.png',
       description: 'Moda e lifestyle'
     },
     {
@@ -59,6 +64,7 @@
       short: 'TT',
       bg: 'linear-gradient(135deg, #25F4EE 0%, #0b1220 42%, #0b1220 58%, #FE2C55 100%)',
       fg: '#FFFFFF',
+      logo: 'assets/icons/markets/tiktok.png',
       description: 'Social commerce'
     }
   ];
@@ -1075,6 +1081,20 @@
       state.products.splice(index, 1);
       persist();
       return true;
+    },
+
+    updateStock(id, value) {
+      const product = state.products.find((item) => item.id === id);
+      if (!product) return { ok: false, error: 'Produto não encontrado.' };
+      const stock = Number(value);
+      if (!Number.isInteger(stock) || stock < 0) {
+        return { ok: false, error: 'Informe uma quantidade inteira maior ou igual a zero.' };
+      }
+      const before = product.stock;
+      product.stock = stock;
+      product.updatedAt = new Date().toISOString();
+      persist();
+      return { ok: true, product, before };
     },
 
     importProducts(items, options) {

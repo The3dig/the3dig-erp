@@ -183,9 +183,15 @@
     return true;
   }
 
+  let pushInFlight = false;
+  let lastLocalChangeAt = 0;
+
   async function autoPull() {
     const cfg = config();
     if (!cfg) return { ok: false, reason: 'not-configured' };
+    if (pushInFlight || Date.now() - lastLocalChangeAt < 8000) {
+      return { ok: true, skipped: true };
+    }
     try {
       await pullProducts();
       return { ok: true };
@@ -197,11 +203,17 @@
   async function autoPush() {
     const cfg = config();
     if (!cfg) return { ok: false, reason: 'not-configured' };
+    if (pushInFlight) return { ok: true, skipped: true };
+    pushInFlight = true;
+    lastLocalChangeAt = Date.now();
     try {
       const sent = await pushAll();
       return { ok: true, sent };
     } catch (error) {
       return { ok: false, reason: 'offline', error: error.message };
+    } finally {
+      pushInFlight = false;
+      lastLocalChangeAt = Date.now();
     }
   }
 

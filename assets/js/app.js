@@ -240,6 +240,12 @@
       navigator.serviceWorker.getRegistration().then((registration) => {
         if (registration) registration.update().catch(() => {});
       });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        navigator.serviceWorker.getRegistration().then((registration) => {
+          if (registration) registration.update().catch(() => {});
+        });
+      });
     }
 
     window.setInterval(() => {
@@ -520,6 +526,12 @@
       return;
     }
 
+    const stockStep = target.closest('[data-stock-step]');
+    if (stockStep) {
+      handleStockStep(stockStep.dataset.stockId, Number(stockStep.dataset.stockStep));
+      return;
+    }
+
     const editButton = target.closest('[data-edit-product]');
     if (editButton) {
       openProductDialog(editButton.dataset.editProduct);
@@ -553,8 +565,50 @@
     const target = event.target;
     if (!target || typeof target.closest !== 'function') return;
 
+    const stockInput = target.closest('[data-stock-input]');
+    if (stockInput) {
+      applyStock(stockInput.dataset.stockInput, stockInput.value);
+      return;
+    }
+
     const toggle = target.closest('[data-market-toggle]');
     if (toggle) handleMarketToggle(toggle);
+  }
+
+  function stockInputFor(productId) {
+    if (!els.productsTbody) return null;
+    const safe = window.CSS && CSS.escape ? CSS.escape(productId) : String(productId).replace(/"/g, '\\"');
+    return els.productsTbody.querySelector(`[data-stock-input="${safe}"]`);
+  }
+
+  function handleStockStep(productId, step) {
+    const input = stockInputFor(productId);
+    const current = input ? Number(input.value) : 0;
+    const next = Math.max(0, (Number.isFinite(current) ? current : 0) + step);
+    if (input) input.value = String(next);
+    applyStock(productId, next);
+  }
+
+  function applyStock(productId, value) {
+    const result = Store.updateStock(productId, Number(value));
+    if (!result.ok) {
+      Toast.warning('Estoque não atualizado', result.error);
+      renderProducts();
+      return;
+    }
+
+    renderAll();
+    queueAutoSync();
+    if (window.ERP.SupabaseSync?.config()) {
+      window.ERP.SupabaseSync.autoPush();
+    }
+
+    if (result.before !== result.product.stock) {
+      Toast.info(
+        'Estoque atualizado',
+        `${result.product.name}: ${utils.formatNumber(result.product.stock)} unidade(s).`
+      );
+    }
   }
 
   /* ---------------------------------------------------------
@@ -798,7 +852,7 @@
         <article class="channel-dashboard-card ${hasAttention ? 'needs-attention' : ''}" data-market-channel="${market.id}">
           <header class="channel-dashboard-card-head">
             <div class="channel-dashboard-id">
-              <span class="market-logo" style="background:${market.bg};color:${market.fg}">${escapeText(market.short)}</span>
+              ${marketplaceLogo(market, 'lg')}
               <div>
                 <strong>${escapeText(market.name)}</strong>
                 <span>${hasProducts ? `${metrics.products} produtos · ${utils.formatNumber(metrics.units)} unidades` : 'Sem produtos no canal'}</span>
@@ -1023,12 +1077,9 @@
     }
 
     els.productsTbody.innerHTML = filtered.map((product) => {
-      const tone = product.stock === 0 ? 'out' : (product.stock <= product.minStock ? 'low' : 'ok');
-      const stockLabel = product.stock == null
-        ? 'Não informado'
-        : (product.stock === 0
-          ? 'Estoque não informado'
-          : `${utils.formatNumber(product.stock)} un.`);
+      const stockQty = Number(product.stock) || 0;
+      const tone = stockQty === 0 ? 'out' : (product.minStock > 0 && stockQty <= product.minStock ? 'low' : 'ok');
+      const stockLabel = stockQty === 0 ? 'Sem estoque' : `${utils.formatNumber(stockQty)} un.`;
       const hue = utils.hue(product.name);
       const pricing = Store.pricingForProduct(product);
       const suggestion = pricing.suggestion;
@@ -1075,7 +1126,14 @@
               <span>${utils.escapeHtml(suggestDetail)}</span>
             </div>
           </td>
-          <td><span class="stock-badge ${tone}">${stockLabel}</span></td>
+          <td class="col-stock">
+            <div class="stock-editor">
+              <button type="button" class="stock-step" data-stock-step="-1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Diminuir estoque de ${utils.escapeHtml(product.name)}">−</button>
+              <input class="stock-input" type="number" min="0" step="1" inputmode="numeric" value="${stockQty}" data-stock-input="${utils.escapeHtml(product.id)}" aria-label="Estoque de ${utils.escapeHtml(product.name)}">
+              <button type="button" class="stock-step" data-stock-step="1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Aumentar estoque de ${utils.escapeHtml(product.name)}">+</button>
+            </div>
+            <span class="stock-badge ${tone}">${stockLabel}</span>
+          </td>
           <td>
             <div class="row-actions">
               <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Precificação e concorrência" aria-label="Precificar ${utils.escapeHtml(product.name)}">
@@ -1152,6 +1210,8 @@
     } else {
       els.productChannel.value = 'mercadolivre';
       els.productCost.value = '';
+      els.productStock.value = '0';
+      els.productMinStock.value = '0';
       els.productCompetition.value = '';
       els.productCompetitionUrl.value = '';
     }
@@ -1188,8 +1248,16 @@
 
   function marketplaceLogo(market, size) {
     const badgeSize = size || '';
+    const label = escapeText(market.name);
+    if (market.logo) {
+      return `
+        <span class="marketplace-logo has-image ${badgeSize}" title="${label}" aria-label="${label}">
+          <img src="${market.logo}" alt="${label}" loading="lazy" decoding="async" onerror="this.remove()">
+        </span>
+      `;
+    }
     return `
-      <span class="marketplace-logo ${badgeSize}" style="background:${market.bg};color:${market.fg}" title="${escapeText(market.name)}" aria-label="${escapeText(market.name)}">
+      <span class="marketplace-logo ${badgeSize}" style="background:${market.bg};color:${market.fg}" title="${label}" aria-label="${label}">
         ${escapeText(market.short)}
       </span>
     `;
@@ -1382,7 +1450,7 @@
       cost: costText === '' ? 0 : utils.parseMoney(costText),
       price: utils.parseMoney(els.productPrice.value),
       stock: utils.hasDigits(stockText) ? Number(stockText) : NaN,
-      minStock: minStockText === '' ? 5 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN),
+      minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN),
       competitionPrice: competitionText === '' ? null : utils.parseMoney(competitionText),
       competitionUrl: els.productCompetitionUrl.value,
       channel: els.productChannel.value
@@ -1893,7 +1961,7 @@
         <article class="market-card ${connectedNow ? 'is-online' : ''}">
           <header class="market-head">
             <div class="market-id">
-              <span class="market-logo" style="background:${market.bg};color:${market.fg}">${market.short}</span>
+              ${marketplaceLogo(market, 'lg')}
               <div>
                 <h3>${escapeText(market.name)}</h3>
                 <p>${escapeText(market.description)}</p>

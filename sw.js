@@ -1,4 +1,4 @@
-const CACHE_NAME = 'the3dig-erp-v2.0.13';
+const CACHE_NAME = 'the3dig-erp-v2.0.14';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,10 +7,17 @@ const APP_SHELL = [
   './assets/js/store.js',
   './assets/js/importer.js',
   './assets/js/ui.js',
+  './assets/js/auth.js',
   './assets/js/app.js',
   './assets/js/supabase-sync.js',
   './assets/js/catalog-mercadolivre.js',
-  './assets/icons/the3dig-icon.svg'
+  './assets/icons/the3dig-icon.svg',
+  './assets/icons/markets/mercadolivre.png',
+  './assets/icons/markets/shopee.png',
+  './assets/icons/markets/amazon.png',
+  './assets/icons/markets/magalu.png',
+  './assets/icons/markets/shein.png',
+  './assets/icons/markets/tiktok.png'
 ];
 
 self.addEventListener('install', (event) => {

@@ -11,14 +11,32 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.13">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.14">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
-  <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, 100% local no navegador.">
+  <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.1">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.14">
 </head>
-<body>
+<body class="auth-pending">
+
+  <!-- ================= ACESSO POR SENHA ================= -->
+  <div class="auth-gate" id="authGate" hidden>
+    <form class="auth-card" id="authForm" autocomplete="on">
+      <span class="brand-mark auth-mark"><svg class="icon"><use href="#i-lock"/></svg></span>
+      <h1>The3dig ERP</h1>
+      <p class="auth-sub">Acesso restrito à operação.</p>
+      <label class="field">
+        <span>Senha de acesso</span>
+        <input type="password" id="authPassword" maxlength="128" autocomplete="current-password" placeholder="Digite sua senha" required>
+      </label>
+      <p class="auth-error" id="authError" hidden></p>
+      <button type="submit" class="btn btn-primary auth-submit">
+        <svg class="icon"><use href="#i-lock"/></svg>
+        Entrar
+      </button>
+    </form>
+  </div>
 
   <!-- Ícones (sprite SVG local, sem dependências externas) -->
   <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
@@ -84,11 +102,14 @@
       <div class="sidebar-foot">
         <span class="local-dot"></span>
         <div>
-          <strong>Modo local</strong>
-          <span>Dados salvos neste navegador</span>
+          <strong>Supabase conectado</strong>
+          <span>Dados sincronizados em tempo real</span>
         </div>
+        <button type="button" class="icon-btn sidebar-logout" id="logoutBtn" title="Sair / bloquear acesso" aria-label="Sair">
+          <svg class="icon"><use href="#i-lock"/></svg>
+        </button>
       </div>
-      <p class="sidebar-version">v2.0.13 · Logos compactos</p>
+      <p class="sidebar-version">v2.0.14 · Senha + Estoque + Logos</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -365,7 +386,7 @@
             </label>
             <label class="field">
               <span>Estoque mínimo</span>
-              <input type="text" id="productMinStock" inputmode="numeric" placeholder="5" autocomplete="off">
+              <input type="text" id="productMinStock" inputmode="numeric" placeholder="0" autocomplete="off">
             </label>
           </div>
           <p class="field-warning" id="productPriceWarning" hidden></p>
@@ -599,6 +620,23 @@
         </div>
 
         <div class="modal-divider"></div>
+        <p class="modal-section-label">Segurança <em>(senha de acesso)</em></p>
+        <div class="field-row">
+          <label class="field">
+            <span>Senha atual</span>
+            <input type="password" id="currentPassword" maxlength="128" autocomplete="current-password" placeholder="Senha atual">
+          </label>
+          <label class="field">
+            <span>Nova senha</span>
+            <input type="password" id="newPassword" maxlength="128" autocomplete="new-password" placeholder="Mínimo 4 caracteres">
+          </label>
+        </div>
+        <button type="button" class="btn btn-soft btn-sm" id="changePasswordBtn">
+          <svg class="icon"><use href="#i-lock"/></svg>
+          Alterar senha
+        </button>
+
+        <div class="modal-divider"></div>
         <p class="modal-section-label">Sincronização com Google Sheets <em>(opcional)</em></p>
         <label class="field">
           <span>URL do Apps Script implantado</span>
@@ -638,16 +676,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.13"></script>
-  <script src="assets/js/importer.js?v=2.0.13"></script>
-  <script src="assets/js/ui.js?v=2.0.13"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.13"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.13"></script>
-  <script src="assets/js/app.js?v=2.0.13"></script>
+  <script src="assets/js/store.js?v=2.0.14"></script>
+  <script src="assets/js/importer.js?v=2.0.14"></script>
+  <script src="assets/js/ui.js?v=2.0.14"></script>
+  <script src="assets/js/auth.js?v=2.0.14"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.14"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.14"></script>
+  <script src="assets/js/app.js?v=2.0.14"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.13').catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.14', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
