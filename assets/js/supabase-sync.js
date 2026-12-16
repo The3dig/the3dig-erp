@@ -185,16 +185,37 @@
 
   let pushInFlight = false;
   let lastLocalChangeAt = 0;
+  const PENDING_KEY = 'the3dig.sync.pending';
+
+  function hasPendingPush() {
+    try { return window.localStorage.getItem(PENDING_KEY) === '1'; } catch (error) { return false; }
+  }
+
+  function setPendingPush(value) {
+    try {
+      if (value) window.localStorage.setItem(PENDING_KEY, '1');
+      else window.localStorage.removeItem(PENDING_KEY);
+    } catch (error) { /* armazenamento indisponível */ }
+  }
 
   async function autoPull() {
     const cfg = config();
     if (!cfg) return { ok: false, reason: 'not-configured' };
-    if (pushInFlight || Date.now() - lastLocalChangeAt < 8000) {
-      return { ok: true, skipped: true };
+    if (pushInFlight) return { ok: true, skipped: true };
+
+    let pushed = false;
+    if (hasPendingPush()) {
+      const retry = await autoPush();
+      if (!retry.ok) return { ok: false, reason: 'offline', error: retry.error };
+      pushed = true;
+    }
+
+    if (Date.now() - lastLocalChangeAt < 8000) {
+      return { ok: true, skipped: true, pushed };
     }
     try {
       await pullProducts();
-      return { ok: true };
+      return { ok: true, pushed };
     } catch (error) {
       return { ok: false, reason: 'offline', error: error.message };
     }
@@ -208,8 +229,10 @@
     lastLocalChangeAt = Date.now();
     try {
       const sent = await pushAll();
+      setPendingPush(false);
       return { ok: true, sent };
     } catch (error) {
+      setPendingPush(true);
       return { ok: false, reason: 'offline', error: error.message };
     } finally {
       pushInFlight = false;

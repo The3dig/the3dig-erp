@@ -180,6 +180,7 @@
 
     if (window.ERP.SupabaseSync?.config()) {
       window.ERP.SupabaseSync.autoPull().then((result) => {
+        markSyncChip(result.ok);
         if (result.ok) {
           renderAll();
         }
@@ -188,6 +189,7 @@
       window.ERP.SupabaseSync.startRealtime((table) => {
         if (table === 'products') {
           window.ERP.SupabaseSync.autoPull().then((result) => {
+            markSyncChip(result.ok);
             if (result.ok) renderAll();
           });
         } else {
@@ -257,6 +259,7 @@
       }
       if (window.ERP.SupabaseSync?.config()) {
         window.ERP.SupabaseSync.autoPull().then((result) => {
+          markSyncChip(result.ok);
           if (result.ok) renderAll();
         });
       }
@@ -599,9 +602,6 @@
 
     renderAll();
     queueAutoSync();
-    if (window.ERP.SupabaseSync?.config()) {
-      window.ERP.SupabaseSync.autoPush();
-    }
 
     if (result.before !== result.product.stock) {
       Toast.info(
@@ -658,19 +658,24 @@
 
   let autoSyncTimer = null;
 
+  function markSyncChip(ok) {
+    if (!els.saveChip) return;
+    if (ok) {
+      els.saveChip.classList.remove('is-warning');
+      if (els.saveChipLabel.textContent !== 'Sessão temporária') {
+        els.saveChipLabel.textContent = 'Salvo no banco';
+      }
+    } else {
+      els.saveChip.classList.add('is-warning');
+      els.saveChipLabel.textContent = 'Modo offline';
+    }
+  }
+
   function queueAutoSync() {
     if (!window.ERP.SupabaseSync?.config()) return;
     if (autoSyncTimer) window.clearTimeout(autoSyncTimer);
     autoSyncTimer = window.setTimeout(() => {
-      window.ERP.SupabaseSync.autoPush().then((result) => {
-        if (!result.ok && els.saveChip) {
-          els.saveChip.classList.add('is-warning');
-          els.saveChipLabel.textContent = 'Modo offline';
-        } else if (els.saveChip) {
-          els.saveChip.classList.remove('is-warning');
-          els.saveChipLabel.textContent = 'Salvo no banco';
-        }
-      });
+      window.ERP.SupabaseSync.autoPush().then((result) => markSyncChip(result.ok));
     }, 650);
   }
 
@@ -1504,9 +1509,6 @@
 
     renderAll();
     queueAutoSync();
-    if (window.ERP.SupabaseSync?.config()) {
-      window.ERP.SupabaseSync.autoPush();
-    }
   }
 
   function handleDeleteProduct(productId) {
