@@ -1212,7 +1212,6 @@
             <div class="floor-item channel-real-item ${active ? 'is-active' : ''} ${below ? 'is-below' : ''}">
               <div class="channel-real-head">
                 ${marketplaceLogo(market, 'compact')}
-                <span class="channel-real-name">${escapeText(market.name)}</span>
               </div>
               <span class="floor-value">Venda ${utils.formatMoney(salePrice)}</span>
               <span class="floor-fee">Taxas ${utils.formatMoney(margin.totalFees)}</span>
