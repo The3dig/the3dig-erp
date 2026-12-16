@@ -1024,9 +1024,11 @@
 
     els.productsTbody.innerHTML = filtered.map((product) => {
       const tone = product.stock === 0 ? 'out' : (product.stock <= product.minStock ? 'low' : 'ok');
-      const stockLabel = product.stock === 0
-        ? 'Sem estoque'
-        : `${utils.formatNumber(product.stock)} un.`;
+      const stockLabel = product.stock == null
+        ? 'Não informado'
+        : (product.stock === 0
+          ? 'Estoque não informado'
+          : `${utils.formatNumber(product.stock)} un.`);
       const hue = utils.hue(product.name);
       const pricing = Store.pricingForProduct(product);
       const suggestion = pricing.suggestion;
@@ -1184,19 +1186,39 @@
     };
   }
 
+  function marketplaceLogo(market, size) {
+    const badgeSize = size || '';
+    return `
+      <span class="marketplace-logo ${badgeSize}" style="background:${market.bg};color:${market.fg}" title="${escapeText(market.name)}" aria-label="${escapeText(market.name)}">
+        ${escapeText(market.short)}
+      </span>
+    `;
+  }
+
   function renderChannelFloors(pricing) {
     if (!els.channelFloors) return;
+    const draftPrice = utils.parseMoney(els.productPrice.value);
+    const salePrice = Number.isFinite(draftPrice) ? draftPrice : pricing.current.price;
+
     els.channelFloors.innerHTML = `
-      <p class="channel-floors-title">Piso de 20% por canal</p>
-      <div class="floor-grid">
+      <p class="channel-floors-title">Valor real da venda por canal</p>
+      <div class="floor-grid channel-real-grid">
         ${pricing.channels.map((channel) => {
           const active = channel.id === pricing.channel;
-          const below = channel.possible && channel.below;
+          const market = MARKETPLACES.find((item) => item.id === channel.id);
+          const margin = Store.priceMargin(salePrice, productFromForm().cost, channel.id);
+          const below = !margin.marginOk;
           return `
-            <div class="floor-item ${active ? 'is-active' : ''} ${below ? 'is-below' : ''}">
-              <span class="floor-market">${escapeText(channel.short)}</span>
-              <span class="floor-value">${channel.possible ? utils.formatMoney(channel.floor) : '—'}</span>
-              <span class="floor-fee">${utils.formatNumber(channel.commissionPct)}% + ${utils.formatMoney(channel.fixedFee)}</span>
+            <div class="floor-item channel-real-item ${active ? 'is-active' : ''} ${below ? 'is-below' : ''}">
+              <div class="channel-real-head">
+                ${marketplaceLogo(market, 'compact')}
+                <span class="channel-real-name">${escapeText(market.name)}</span>
+              </div>
+              <span class="floor-value">Venda ${utils.formatMoney(salePrice)}</span>
+              <span class="floor-fee">Taxas ${utils.formatMoney(margin.totalFees)}</span>
+              <strong class="floor-profit ${below ? 'bad' : 'ok'}">Lucro ${utils.formatMoney(margin.net)}</strong>
+              <em class="floor-margin ${below ? 'bad' : 'ok'}">${utils.formatNumber(margin.marginPct)}% líquido</em>
+              <span class="floor-fee">Piso ${channel.possible ? utils.formatMoney(channel.floor) : '—'}</span>
             </div>
           `;
         }).join('')}

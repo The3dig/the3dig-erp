@@ -2005,6 +2005,36 @@ tr.is-price-blocked {
 .floor-value { font-size: 11.5px; font-weight: 750; color: var(--ink); font-variant-numeric: tabular-nums; }
 .floor-fee { font-size: 9px; color: var(--muted-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .floor-item.is-below .floor-value { color: var(--red); }
+.channel-real-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.channel-real-item { gap: 3px; }
+.channel-real-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 3px;
+}
+.marketplace-logo.compact {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 9.5px;
+}
+.channel-real-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.floor-profit,
+.floor-margin { display: block; font-size: 10.5px; font-weight: 750; }
+.floor-profit.ok,
+.floor-margin.ok { color: var(--green); }
+.floor-profit.bad,
+.floor-margin.bad { color: var(--red); }
 
 .import-steps {
   display: grid;
