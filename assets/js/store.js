@@ -79,8 +79,8 @@
   const DEFAULT_SETTINGS = {
     sound: true,
     sheetSyncUrl: '',
-    supabaseUrl: '',
-    supabaseAnonKey: ''
+    supabaseUrl: 'https://rwjheemokriawyxzkinj.supabase.co',
+    supabaseAnonKey: 'sb_publishable_Cgr9KqaM9VaRBYnzRc42qw_JNY4vXVj'
   };
 
   /* ---------------------------------------------------------
@@ -233,7 +233,7 @@
     const out = {};
     MARKETPLACES.forEach((market) => {
       out[market.id] = {
-        enabled: false,
+        enabled: true,
         credentials: normalizeCredentials(null),
         fees: defaultFees(market.id),
         updatedAt: null,
@@ -251,7 +251,7 @@
       if (!src || typeof src !== 'object') return;
       const credentials = normalizeCredentials(src.credentials);
       base[market.id] = {
-        enabled: Boolean(src.enabled) && hasFullCredentials(credentials),
+        enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
         credentials,
         fees: src.fees ? normalizeFees(src.fees) : defaultFees(market.id),
         updatedAt: validIso(src.updatedAt),
@@ -266,8 +266,12 @@
     return {
       sound: typeof src.sound === 'boolean' ? src.sound : DEFAULT_SETTINGS.sound,
       sheetSyncUrl: typeof src.sheetSyncUrl === 'string' ? src.sheetSyncUrl.trim().slice(0, 1000) : '',
-      supabaseUrl: typeof src.supabaseUrl === 'string' ? src.supabaseUrl.trim().replace(/\/$/, '').slice(0, 500) : '',
-      supabaseAnonKey: typeof src.supabaseAnonKey === 'string' ? src.supabaseAnonKey.trim().slice(0, 2000) : ''
+      supabaseUrl: typeof src.supabaseUrl === 'string' && src.supabaseUrl.trim()
+        ? src.supabaseUrl.trim().replace(/\/$/, '').slice(0, 500)
+        : DEFAULT_SETTINGS.supabaseUrl,
+      supabaseAnonKey: typeof src.supabaseAnonKey === 'string' && src.supabaseAnonKey.trim()
+        ? src.supabaseAnonKey.trim().slice(0, 2000)
+        : DEFAULT_SETTINGS.supabaseAnonKey
     };
   }
 
@@ -676,18 +680,25 @@
   function marketplaceStatus(id) {
     const config = state && state.marketplaces ? state.marketplaces[id] : null;
     if (!config) {
-      return { key: 'disconnected', label: 'Desconectado', tone: 'gray' };
+      return { key: 'disconnected', label: 'Sem integração', tone: 'gray' };
     }
+
     const credentials = config.credentials;
     if (hasFullCredentials(credentials)) {
       return config.enabled
-        ? { key: 'connected', label: 'Conectado', tone: 'green' }
-        : { key: 'paused', label: 'Configurado', tone: 'amber' };
+        ? { key: 'connected', label: 'API conectada', tone: 'green' }
+        : { key: 'paused', label: 'API configurada', tone: 'amber' };
     }
+
+    if (config.enabled) {
+      return { key: 'operating', label: 'Ativo no ERP', tone: 'green' };
+    }
+
     if (hasAnyCredentials(credentials)) {
-      return { key: 'incomplete', label: 'Incompleto', tone: 'blue' };
+      return { key: 'incomplete', label: 'Credenciais incompletas', tone: 'blue' };
     }
-    return { key: 'disconnected', label: 'Desconectado', tone: 'gray' };
+
+    return { key: 'disconnected', label: 'Sem integração', tone: 'gray' };
   }
 
   function lowStock() {
@@ -801,7 +812,11 @@
 
   function connectedCount() {
     if (!state) return 0;
-    return MARKETPLACES.filter((market) => marketplaceStatus(market.id).key === 'connected').length;
+    return MARKETPLACES.filter((market) => {
+      const config = state.marketplaces[market.id];
+      const status = marketplaceStatus(market.id);
+      return Boolean(config && (config.enabled || status.key === 'connected'));
+    }).length;
   }
 
   function simulateSale() {
@@ -1241,10 +1256,6 @@
       config.credentials = merged;
       config.fees = fees;
 
-      if (!hasFullCredentials(merged)) {
-        config.enabled = false;
-      }
-
       config.updatedAt = new Date().toISOString();
       persist();
 
@@ -1262,10 +1273,6 @@
       const config = state.marketplaces[id];
       if (!config) return { ok: false, reason: 'not-found' };
       const status = marketplaceStatus(id);
-
-      if (enabled && (status.key === 'disconnected' || status.key === 'incomplete')) {
-        return { ok: false, reason: 'missing-credentials' };
-      }
 
       config.enabled = Boolean(enabled);
       config.updatedAt = new Date().toISOString();

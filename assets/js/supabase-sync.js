@@ -67,7 +67,11 @@
 
   async function pullProducts() {
     const rows = await request('products?select=*&order=sku.asc', { method: 'GET' });
-    const products = (rows || []).map((row) => ({
+    if (!Array.isArray(rows) || !rows.length) {
+      return { ok: true, mode: 'preserve-local', added: 0, updated: 0, errors: [] };
+    }
+
+    const products = rows.map((row) => ({
       id: row.id,
       sku: row.sku,
       name: row.name,
@@ -145,5 +149,27 @@
     return true;
   }
 
-  window.ERP.SupabaseSync = { config, testConnection, pushProducts, pushSales, pushMarketplaces, pushAll, pullProducts };
+  async function autoPull() {
+    const cfg = config();
+    if (!cfg) return { ok: false, reason: 'not-configured' };
+    try {
+      await pullProducts();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: 'offline', error: error.message };
+    }
+  }
+
+  async function autoPush() {
+    const cfg = config();
+    if (!cfg) return { ok: false, reason: 'not-configured' };
+    try {
+      const sent = await pushAll();
+      return { ok: true, sent };
+    } catch (error) {
+      return { ok: false, reason: 'offline', error: error.message };
+    }
+  }
+
+  window.ERP.SupabaseSync = { config, testConnection, pushProducts, pushSales, pushMarketplaces, pushAll, pullProducts, autoPull, autoPush };
 })();

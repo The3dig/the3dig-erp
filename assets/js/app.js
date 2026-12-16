@@ -161,6 +161,14 @@
     navigate(viewFromHash(), { replaceHash: true });
     renderAll();
 
+    if (window.ERP.SupabaseSync?.config()) {
+      window.ERP.SupabaseSync.autoPull().then((result) => {
+        if (result.ok) {
+          renderAll();
+        }
+      });
+    }
+
     if (bootstrapped) {
       Toast.success(
         'Catálogo real carregado',
@@ -522,6 +530,24 @@
      Painel
      --------------------------------------------------------- */
 
+  let autoSyncTimer = null;
+
+  function queueAutoSync() {
+    if (!window.ERP.SupabaseSync?.config()) return;
+    if (autoSyncTimer) window.clearTimeout(autoSyncTimer);
+    autoSyncTimer = window.setTimeout(() => {
+      window.ERP.SupabaseSync.autoPush().then((result) => {
+        if (!result.ok && els.saveChip) {
+          els.saveChip.classList.add('is-warning');
+          els.saveChipLabel.textContent = 'Modo offline';
+        } else if (els.saveChip) {
+          els.saveChip.classList.remove('is-warning');
+          els.saveChipLabel.textContent = 'Salvo no banco';
+        }
+      });
+    }, 650);
+  }
+
   function renderAll() {
     Sound.setEnabled(Store.state.settings.sound !== false);
     syncSoundUI();
@@ -667,6 +693,11 @@
       : 'As vendas simuladas atualizam o estoque na hora.';
   }
 
+  function configEnabled(channelId) {
+    const config = Store.state.marketplaces[channelId];
+    return Boolean(config && config.enabled);
+  }
+
   function renderChannelDashboard() {
     if (!els.channelDashboardGrid) return;
 
@@ -674,17 +705,18 @@
       const metrics = Store.channelDashboard(market.id);
       const hasAttention = metrics.attention > 0;
       const hasProducts = metrics.products > 0;
+      const active = metrics.status.key === 'connected' || metrics.status.key === 'operating' || configEnabled(market.id);
       const connected = metrics.status.key === 'connected';
-      const tone = hasAttention ? 'red' : (connected ? 'green' : 'gray');
+      const tone = hasAttention ? 'red' : (active ? 'green' : 'gray');
       const statusLabel = hasAttention
         ? `${metrics.attention} ${metrics.attention === 1 ? 'atenção' : 'atenções'}`
-        : (connected ? 'Operando' : 'Sem integração');
+        : (connected ? 'API conectada' : (active ? 'Ativo no ERP' : 'Sem integração'));
 
       const issues = [];
       if (metrics.missingCost) issues.push(`${metrics.missingCost} sem custo`);
       if (metrics.belowFloor) issues.push(`${metrics.belowFloor} abaixo do piso`);
       if (metrics.low) issues.push(`${metrics.low} estoque baixo`);
-      if (!connected && hasProducts) issues.push('integração pendente');
+      if (!connected && hasProducts && metrics.status.key === 'disconnected') issues.push('API oficial pendente');
 
       const issueText = issues.length
         ? issues.join(' · ')
@@ -776,6 +808,7 @@
     );
 
     renderAll();
+    queueAutoSync();
 
     if (result.becameLow) {
       window.setTimeout(() => {
@@ -1309,6 +1342,7 @@
     }
 
     renderAll();
+    queueAutoSync();
   }
 
   function handleDeleteProduct(productId) {
@@ -1323,6 +1357,7 @@
     Store.deleteProduct(productId);
     Toast.info('Produto excluído', `${product.name} saiu do catálogo.`);
     renderAll();
+    queueAutoSync();
   }
 
   function csvCell(value) {
@@ -1685,6 +1720,7 @@
     els.productSearch.value = '';
     els.importDialog.close();
     renderAll();
+    queueAutoSync();
 
     const summary = mode === 'replace'
       ? `${plural(result.added, 'produto importado', 'produtos importados')}.`
@@ -1920,6 +1956,7 @@
 
     els.marketDialog.close();
     renderAll();
+    queueAutoSync();
 
     if (result.full) {
       Toast.success(
