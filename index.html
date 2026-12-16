@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.17">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.18">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.17">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.18">
 </head>
 <body class="auth-pending">
 
@@ -109,7 +109,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.17 · Senha + Estoque + Logos</p>
+      <p class="sidebar-version">v2.0.18 · Senha + Estoque + Logos</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -276,17 +276,25 @@
                 <svg class="icon"><use href="#i-search"/></svg>
                 <input type="search" id="productSearch" placeholder="Buscar por nome ou SKU…" autocomplete="off" aria-label="Buscar produtos">
               </label>
-              <span class="muted small" id="productCount">0 produtos</span>
+              <div class="table-toolbar-right">
+                <div class="sort-bar" id="productSortBar" role="group" aria-label="Ordenar produtos">
+                  <span class="sort-label">Ordenar</span>
+                  <button type="button" class="sort-btn" data-sort-key="name" data-sort-label="Nome">Nome</button>
+                  <button type="button" class="sort-btn" data-sort-key="cost" data-sort-label="Custo">Custo</button>
+                  <button type="button" class="sort-btn" data-sort-key="stock" data-sort-label="Estoque">Estoque</button>
+                </div>
+                <span class="muted small" id="productCount">0 produtos</span>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Produto</th>
-                    <th class="num col-cost">Custo</th>
+                    <th data-sort-th="name" aria-sort="ascending"><button type="button" class="th-sort" data-sort-key="name" data-sort-label="Produto">Produto</button></th>
+                    <th class="num col-cost" data-sort-th="cost" aria-sort="none"><button type="button" class="th-sort" data-sort-key="cost" data-sort-label="Custo">Custo</button></th>
                     <th>Preço / Piso 20%</th>
                     <th class="col-suggest">Sugerido / De</th>
-                    <th>Estoque</th>
+                    <th data-sort-th="stock" aria-sort="none"><button type="button" class="th-sort" data-sort-key="stock" data-sort-label="Estoque">Estoque</button></th>
                     <th class="actions-col"><span class="sr-only">Ações</span></th>
                   </tr>
                 </thead>
@@ -670,17 +678,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.17"></script>
-  <script src="assets/js/importer.js?v=2.0.17"></script>
-  <script src="assets/js/ui.js?v=2.0.17"></script>
-  <script src="assets/js/auth.js?v=2.0.17"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.17"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.17"></script>
-  <script src="assets/js/app.js?v=2.0.17"></script>
+  <script src="assets/js/store.js?v=2.0.18"></script>
+  <script src="assets/js/importer.js?v=2.0.18"></script>
+  <script src="assets/js/ui.js?v=2.0.18"></script>
+  <script src="assets/js/auth.js?v=2.0.18"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.18"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.18"></script>
+  <script src="assets/js/app.js?v=2.0.18"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.17', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.18', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>

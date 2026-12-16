@@ -860,6 +860,73 @@ svg { display: block; }
   border-bottom: 1px solid #f1f5f9;
 }
 
+.table-toolbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.sort-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sort-label {
+  margin-right: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.sort-btn:hover { border-color: #cbd5e1; color: var(--ink); }
+.sort-btn.is-active {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: var(--brand);
+}
+.sort-arrow { font-size: 10px; font-weight: 800; }
+
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.th-sort:hover,
+.th-sort.is-active { color: var(--brand); }
+th[aria-sort="ascending"] .th-sort,
+th[aria-sort="descending"] .th-sort { color: var(--brand); }
+
 .search {
   position: relative;
   display: block;
@@ -2399,6 +2466,8 @@ tr.is-price-blocked {
   .market-grid { grid-template-columns: minmax(0, 1fr); }
   .field-row { grid-template-columns: 1fr; }
   .table-toolbar { flex-direction: column; align-items: stretch; }
+  .table-toolbar-right { justify-content: space-between; }
+  .sort-bar { flex: 1 1 auto; }
   .search { width: 100%; }
   .save-chip { display: none; }
   .topbar-actions .sound-btn span { display: none; }

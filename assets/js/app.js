@@ -29,6 +29,74 @@
   let pendingSheet = null;
   let pendingSheetMeta = null;
   let activeChannelFilter = null;
+  let productSortKey = 'name';
+  let productSortDir = 'asc';
+
+  const PRODUCT_SORT_KEY = 'the3dig.products.sort';
+  const PRODUCT_SORT_FIELDS = ['name', 'cost', 'stock'];
+
+  function loadProductSort() {
+    try {
+      const raw = window.localStorage.getItem(PRODUCT_SORT_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && PRODUCT_SORT_FIELDS.includes(parsed.key) && (parsed.dir === 'asc' || parsed.dir === 'desc')) {
+        productSortKey = parsed.key;
+        productSortDir = parsed.dir;
+      }
+    } catch (error) { /* preferência indisponível */ }
+  }
+
+  function saveProductSort() {
+    try {
+      window.localStorage.setItem(PRODUCT_SORT_KEY, JSON.stringify({ key: productSortKey, dir: productSortDir }));
+    } catch (error) { /* armazenamento indisponível */ }
+  }
+
+  function setProductSort(key) {
+    if (!PRODUCT_SORT_FIELDS.includes(key)) return;
+    if (key === productSortKey) {
+      productSortDir = productSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      productSortKey = key;
+      productSortDir = 'asc';
+    }
+    saveProductSort();
+    renderProducts();
+  }
+
+  function renderSortUI() {
+    const arrow = productSortDir === 'asc' ? '↑' : '↓';
+    $$('[data-sort-key]').forEach((button) => {
+      const active = button.dataset.sortKey === productSortKey;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+      const label = button.dataset.sortLabel || '';
+      button.innerHTML = `${utils.escapeHtml(label)}${active ? ` <span class="sort-arrow">${arrow}</span>` : ''}`;
+    });
+    $$('thead th[data-sort-th]').forEach((th) => {
+      if (th.dataset.sortTh !== productSortKey) {
+        th.setAttribute('aria-sort', 'none');
+      } else {
+        th.setAttribute('aria-sort', productSortDir === 'asc' ? 'ascending' : 'descending');
+      }
+    });
+  }
+
+  function compareProducts(a, b) {
+    let result = 0;
+    if (productSortKey === 'name') {
+      result = String(a.name).localeCompare(String(b.name), 'pt-BR', { sensitivity: 'base' });
+    } else if (productSortKey === 'cost') {
+      result = (Number(a.cost) || 0) - (Number(b.cost) || 0);
+    } else if (productSortKey === 'stock') {
+      result = (Number(a.stock) || 0) - (Number(b.stock) || 0);
+    }
+    if (result === 0) {
+      result = String(a.name).localeCompare(String(b.name), 'pt-BR', { sensitivity: 'base' });
+    }
+    return productSortDir === 'desc' ? -result : result;
+  }
 
   const els = {};
 
@@ -168,6 +236,7 @@
 
   function init() {
     Store.load();
+    loadProductSort();
     const bootstrapped = bootstrapInitialCatalog();
     cacheElements();
     populateChannelSelect();
@@ -521,6 +590,12 @@
     const priceButton = target.closest('[data-price-product]');
     if (priceButton) {
       openProductDialog(priceButton.dataset.priceProduct, { tab: 'pricing' });
+      return;
+    }
+
+    const sortButton = target.closest('[data-sort-key]');
+    if (sortButton) {
+      setProductSort(sortButton.dataset.sortKey);
       return;
     }
 
@@ -1019,6 +1094,7 @@
   function renderProducts() {
     const all = Store.state.products;
     const summary = Store.inventorySummary();
+    renderSortUI();
     const query = searchQuery.trim().toLowerCase();
     const demoCount = Store.hasDemoData();
     const issues = Store.catalogIssues();
@@ -1058,6 +1134,8 @@
         product.sku.toLowerCase().includes(query)
       ));
     }
+
+    filtered = filtered.slice().sort(compareProducts);
 
     els.inventorySummary.textContent = `${plural(summary.products, 'produto', 'produtos')} · ${plural(summary.units, 'unidade', 'unidades')} · custo ${utils.formatMoney(summary.costValue)} · venda ${utils.formatMoney(summary.value)}`;
     els.productCount.textContent = query
