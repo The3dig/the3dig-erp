@@ -78,7 +78,7 @@
       cost: Number(row.cost || 0),
       price: Number(row.price || 0),
       stock: Number(row.stock || 0),
-      minStock: Number(row.min_stock || 5),
+      minStock: Number.isFinite(Number(row.min_stock)) ? Math.max(0, Math.floor(Number(row.min_stock))) : 0,
       competitionPrice: row.competition_price == null ? null : Number(row.competition_price),
       competitionUrl: row.competition_url || '',
       channel: row.channel || 'mercadolivre',

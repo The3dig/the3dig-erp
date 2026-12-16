@@ -136,6 +136,7 @@
   }
 
   function bootstrapInitialCatalog() {
+    if (window.ERP.SupabaseSync?.config()) return false;
     if (!Array.isArray(window.THE3DIG_INITIAL_CATALOG)) return false;
     if (!Store.state || !Store.state.products.length) return false;
     if (Store.hasDemoData() !== Store.state.products.length) return false;
