@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.9">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.10">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, 100% local no navegador.">
   <title>The3dig — ERP</title>
@@ -88,7 +88,7 @@
           <span>Dados salvos neste navegador</span>
         </div>
       </div>
-      <p class="sidebar-version">v2.0.1 · HTML + CSS + JS puro</p>
+      <p class="sidebar-version">v2.0.10 · Supabase + PWA + Realtime</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -105,7 +105,7 @@
           </button>
           <span class="save-chip" id="saveChip">
             <svg class="icon"><use href="#i-shield"/></svg>
-            <span id="saveChipLabel">Salvo localmente</span>
+            <span id="saveChipLabel">Supabase ativo</span>
           </span>
           <button type="button" class="icon-btn review-bell" id="reviewBell" title="Nenhuma pendência no catálogo" aria-label="Revisar pendências do catálogo" hidden>
             <svg class="icon"><use href="#i-bell"/></svg>
@@ -638,16 +638,16 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.9"></script>
-  <script src="assets/js/importer.js?v=2.0.9"></script>
-  <script src="assets/js/ui.js?v=2.0.9"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.9"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.9"></script>
-  <script src="assets/js/app.js?v=2.0.9"></script>
+  <script src="assets/js/store.js?v=2.0.10"></script>
+  <script src="assets/js/importer.js?v=2.0.10"></script>
+  <script src="assets/js/ui.js?v=2.0.10"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.10"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.10"></script>
+  <script src="assets/js/app.js?v=2.0.10"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.9').catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.10).catch(() => {});
       });
     }
   </script>
