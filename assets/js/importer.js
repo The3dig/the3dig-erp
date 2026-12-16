@@ -258,7 +258,7 @@
 
       const minRaw = get('minStock');
       const minParsed = parseQuantity(minRaw);
-      const minStock = Number.isFinite(minParsed) && minParsed >= 0 ? minParsed : 5;
+      const minStock = Number.isFinite(minParsed) && minParsed >= 0 ? minParsed : 0;
 
       const priceRaw = get('price');
       const priceParsed = parseMoney(priceRaw);

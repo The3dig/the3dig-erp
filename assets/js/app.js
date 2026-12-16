@@ -38,6 +38,7 @@
 
   function cacheElements() {
     els.todayLabel = $('#todayLabel');
+    els.updateAppBtn = $('#updateAppBtn');
     els.reviewBell = $('#reviewBell');
     els.reviewBellCount = $('#reviewBellCount');
     els.saveChip = $('#saveChip');
@@ -149,6 +150,21 @@
     return imported.ok;
   }
 
+  function handleAppUpdate() {
+    if (!('serviceWorker' in navigator)) {
+      location.reload();
+      return;
+    }
+
+    navigator.serviceWorker.getRegistration().then((registration) => {
+      if (registration && registration.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      } else {
+        location.reload();
+      }
+    });
+  }
+
   function init() {
     Store.load();
     const bootstrapped = bootstrapInitialCatalog();
@@ -167,6 +183,16 @@
           renderAll();
         }
       });
+
+      window.ERP.SupabaseSync.startRealtime((table) => {
+        if (table === 'products') {
+          window.ERP.SupabaseSync.autoPull().then((result) => {
+            if (result.ok) renderAll();
+          });
+        } else {
+          renderAll();
+        }
+      });
     }
 
     if (bootstrapped) {
@@ -174,6 +200,30 @@
         'Catálogo real carregado',
         '46 produtos da aba Mercado Livre substituíram os dados fictícios da v1.0.'
       );
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then((registration) => {
+        if (!registration) return;
+
+        const showUpdate = () => {
+          if (els.updateAppBtn) els.updateAppBtn.hidden = false;
+        };
+
+        if (registration.waiting) showUpdate();
+        registration.addEventListener('updatefound', () => {
+          const worker = registration.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) showUpdate();
+          });
+        });
+      });
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (els.updateAppBtn) els.updateAppBtn.hidden = true;
+        window.location.reload();
+      });
     }
 
     if (!Store.storageAvailable) {
@@ -185,8 +235,24 @@
       );
     }
 
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then((registration) => {
+        if (registration) registration.update().catch(() => {});
+      });
+    }
+
     window.setInterval(() => {
       setTodayLabel();
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistration().then((registration) => {
+          if (registration) registration.update().catch(() => {});
+        });
+      }
+      if (window.ERP.SupabaseSync?.config()) {
+        window.ERP.SupabaseSync.autoPull().then((result) => {
+          if (result.ok) renderAll();
+        });
+      }
       if (currentView === 'dashboard') {
         renderChrome();
         renderDashboard();
@@ -337,6 +403,11 @@
 
     if (target.closest('#testAlertBtn')) {
       handleTestAlert();
+      return;
+    }
+
+    if (target.closest('#updateAppBtn')) {
+      handleAppUpdate();
       return;
     }
 
@@ -1343,6 +1414,9 @@
 
     renderAll();
     queueAutoSync();
+    if (window.ERP.SupabaseSync?.config()) {
+      window.ERP.SupabaseSync.autoPush();
+    }
   }
 
   function handleDeleteProduct(productId) {

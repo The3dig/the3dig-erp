@@ -149,6 +149,40 @@
     return true;
   }
 
+  let realtimeClient = null;
+  let realtimeChannel = null;
+
+  function startRealtime(onChange) {
+    const cfg = config();
+    if (!cfg || !window.supabase || typeof window.supabase.createClient !== 'function') {
+      return false;
+    }
+
+    if (!realtimeClient) {
+      realtimeClient = window.supabase.createClient(cfg.url, cfg.key);
+    }
+
+    if (realtimeChannel) {
+      realtimeClient.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+
+    realtimeChannel = realtimeClient.channel('the3dig-live');
+
+    ['products', 'sales', 'marketplaces'].forEach((table) => {
+      realtimeChannel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload) => {
+          if (typeof onChange === 'function') onChange(table, payload);
+        }
+      );
+    });
+
+    realtimeChannel.subscribe();
+    return true;
+  }
+
   async function autoPull() {
     const cfg = config();
     if (!cfg) return { ok: false, reason: 'not-configured' };
@@ -171,5 +205,16 @@
     }
   }
 
-  window.ERP.SupabaseSync = { config, testConnection, pushProducts, pushSales, pushMarketplaces, pushAll, pullProducts, autoPull, autoPush };
+  window.ERP.SupabaseSync = {
+    config,
+    testConnection,
+    pushProducts,
+    pushSales,
+    pushMarketplaces,
+    pushAll,
+    pullProducts,
+    autoPull,
+    autoPush,
+    startRealtime
+  };
 })();

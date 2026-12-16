@@ -285,7 +285,7 @@
     const stockNumber = Number(raw.stock);
     if (!Number.isFinite(stockNumber) || stockNumber < 0) return null;
     const minNumber = Number(raw.minStock);
-    const minStock = Number.isFinite(minNumber) && minNumber >= 0 ? Math.floor(minNumber) : 5;
+    const minStock = Number.isFinite(minNumber) && minNumber >= 0 ? Math.floor(minNumber) : 0;
     const costNumber = Number(raw.cost);
     const cost = Number.isFinite(costNumber) && costNumber >= 0 ? utils.round2(costNumber) : 0;
     const competitionNumber = Number(raw.competitionPrice);
@@ -594,13 +594,13 @@
   function createSeedState() {
     const now = new Date();
     const products = [
-      { sku: 'FON-001', name: 'Fone Bluetooth Pulse', price: 189.9, cost: 85, stock: 3, minStock: 5, competitionPrice: 209.9 },
+      { sku: 'FON-001', name: 'Fone Bluetooth Pulse', price: 189.9, cost: 85, stock: 3, minStock: 0, competitionPrice: 209.9 },
       { sku: 'CAP-015', name: 'Capa Silicone iPhone 15', price: 39.9, cost: 12, stock: 42, minStock: 10, competitionPrice: 44.9 },
       { sku: 'SMA-002', name: 'Smartwatch Fit Pro', price: 249, cost: 120, stock: 8, minStock: 6, competitionPrice: 279.9 },
       { sku: 'CAR-030', name: 'Carregador Turbo 30W', price: 79.9, cost: 35, stock: 65, minStock: 15, competitionPrice: 89.9 },
       { sku: 'CXS-010', name: 'Caixa de Som Mini', price: 149.9, cost: 70, stock: 2, minStock: 6, competitionPrice: 169.9 },
       { sku: 'PEL-003', name: 'Película 3D Universal', price: 19.9, cost: 4, stock: 120, minStock: 30, competitionPrice: 24.9 },
-      { sku: 'TEC-100', name: 'Teclado Mecânico RGB', price: 329, cost: 180, stock: 14, minStock: 5, competitionPrice: 359.9 }
+      { sku: 'TEC-100', name: 'Teclado Mecânico RGB', price: 329, cost: 180, stock: 14, minStock: 0, competitionPrice: 359.9 }
     ].map((product) => ({
       ...product,
       id: utils.uid('p'),
@@ -704,7 +704,7 @@
   function lowStock() {
     if (!state) return [];
     return state.products
-      .filter((product) => product.stock <= product.minStock)
+      .filter((product) => Number(product.minStock) > 0 && product.stock <= product.minStock)
       .sort((a, b) => {
         const ratioA = a.stock / Math.max(a.minStock, 1);
         const ratioB = b.stock / Math.max(b.minStock, 1);
@@ -747,7 +747,7 @@
       value,
       costValue,
       potentialProfit: utils.round2(value - costValue),
-      low: products.filter((product) => product.stock <= product.minStock).length
+      low: products.filter((product) => Number(product.minStock) > 0 && product.stock <= product.minStock).length
     };
   }
 
@@ -786,7 +786,9 @@
     const products = state.products.filter((product) => (
       (product.channel || DEFAULT_CHANNEL) === channelId
     ));
-    const low = products.filter((product) => product.stock <= product.minStock);
+    const low = products.filter((product) => (
+      Number(product.minStock) > 0 && product.stock <= product.minStock
+    ));
     const missingCost = products.filter((product) => !(Number(product.cost) > 0));
     const belowFloor = products.filter((product) => pricingForProduct(product).belowFloor);
     const units = products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
@@ -938,7 +940,7 @@
       const name = String(data.name == null ? '' : data.name).trim();
       const price = Number(data.price);
       const stock = Number(data.stock);
-      const minStock = data.minStock === '' || data.minStock == null ? 5 : Number(data.minStock);
+      const minStock = data.minStock === '' || data.minStock == null ? 0 : Number(data.minStock);
       const cost = data.cost === '' || data.cost == null ? 0 : Number(data.cost);
       const competitionRaw = data.competitionPrice;
       const competitionBlank = competitionRaw === '' || competitionRaw == null;
@@ -1103,7 +1105,7 @@
         const stockNumber = Number(src.stock);
         const stock = Number.isFinite(stockNumber) && stockNumber >= 0 ? Math.floor(stockNumber) : 0;
         const minNumber = Number(src.minStock);
-        const minStock = Number.isFinite(minNumber) && minNumber >= 0 ? Math.floor(minNumber) : 5;
+        const minStock = Number.isFinite(minNumber) && minNumber >= 0 ? Math.floor(minNumber) : 0;
         const rawPrice = src.price;
         let price = (rawPrice === null || rawPrice === undefined || rawPrice === '') ? NaN : Number(rawPrice);
         if (!Number.isFinite(price) || price <= 0) {
