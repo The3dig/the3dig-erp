@@ -162,6 +162,7 @@
     els.cashDate = $('#cashDate');
     els.cashNote = $('#cashNote');
     els.cashFormError = $('#cashFormError');
+    els.cashBalanceHint = $('#cashBalanceHint');
 
     els.marketSummary = $('#marketSummary');
     els.marketGrid = $('#marketGrid');
@@ -2194,6 +2195,10 @@
       els.cashDialogTitle.textContent = 'Novo lançamento';
     }
 
+    if (els.cashBalanceHint) {
+      els.cashBalanceHint.textContent = `Saldo em conta (MEI) agora: ${utils.formatMoney(Store.cashSummary().balance)}. Lançamento “previsto” fica em A receber/A pagar; a baixa entra no saldo.`;
+    }
+
     els.cashDialog.showModal();
     window.setTimeout(() => els.cashAmount.focus(), 40);
   }
@@ -2201,6 +2206,23 @@
   function handleCashSubmit(event) {
     event.preventDefault();
     els.cashFormError.textContent = '';
+
+    const amountValue = utils.parseMoney(els.cashAmount.value);
+    if (els.cashDirection.value === 'out' && els.cashStatus.value === 'realizado' && Number.isFinite(amountValue)) {
+      const summary = Store.cashSummary();
+      const existing = els.cashId.value
+        ? Store.state.cashEntries.find((item) => item.id === els.cashId.value)
+        : null;
+      const available = summary.balance + (
+        existing && existing.direction === 'out' && existing.status === 'realizado' ? existing.amount : 0
+      );
+      if (amountValue > available) {
+        const confirmed = window.confirm(
+          `Saldo em conta (MEI): ${utils.formatMoney(available)}.\nEssa despesa é de ${utils.formatMoney(amountValue)} — o saldo ficaria em ${utils.formatMoney(available - amountValue)}.\n\nLançar mesmo assim?`
+        );
+        if (!confirmed) return;
+      }
+    }
 
     const result = Store.saveCashEntry({
       id: els.cashId.value,
