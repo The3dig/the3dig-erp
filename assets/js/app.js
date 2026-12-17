@@ -1135,7 +1135,7 @@
       const isSearch = Boolean(query);
       els.productsTbody.innerHTML = `
         <tr class="empty-row">
-          <td colspan="5" class="table-empty">
+          <td colspan="3" class="table-empty">
             <span class="empty-icon"><svg class="icon"><use href="#${isSearch ? 'i-search' : 'i-box'}"/></svg></span>
             <strong>${isSearch ? 'Nenhum produto encontrado' : 'Seu catálogo está vazio'}</strong>
             <p>${isSearch ? 'Tente outro nome ou SKU.' : 'Importe sua planilha ou cadastre o primeiro produto.'}</p>
@@ -1168,32 +1168,38 @@
                 <strong title="${utils.escapeHtml(product.name)}">${utils.escapeHtml(product.name)}</strong>
                 <span>SKU ${utils.escapeHtml(product.sku)} · ${plural(entries.length, 'canal', 'canais')}</span>
                 ${missingCostBadge}
+                <div class="prod-actions">
+                  <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Ver preços por canal" aria-label="Preços por canal de ${utils.escapeHtml(product.name)}">
+                    <svg class="icon"><use href="#i-tag"/></svg>
+                  </button>
+                  <button type="button" class="icon-btn" data-edit-product="${utils.escapeHtml(product.id)}" title="Editar produto" aria-label="Editar ${utils.escapeHtml(product.name)}">
+                    <svg class="icon"><use href="#i-pencil"/></svg>
+                  </button>
+                  <button type="button" class="icon-btn danger" data-delete-product="${utils.escapeHtml(product.id)}" title="Excluir produto" aria-label="Excluir ${utils.escapeHtml(product.name)}">
+                    <svg class="icon"><use href="#i-trash"/></svg>
+                  </button>
+                </div>
               </div>
             </div>
           </td>
-          <td class="num col-cost">${utils.formatMoney(product.cost || 0)}</td>
+          <td class="col-custoestoque">
+            <div class="ce-stack">
+              <div class="ce-custo">
+                <span class="ce-label">Custo</span>
+                <strong>${utils.formatMoney(product.cost || 0)}</strong>
+              </div>
+              <div class="ce-estoque">
+                <span class="ce-label">Estoque</span>
+                <div class="stock-editor">
+                  <button type="button" class="stock-step" data-stock-step="-1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Diminuir estoque de ${utils.escapeHtml(product.name)}">−</button>
+                  <input class="stock-input" type="number" min="0" step="1" inputmode="numeric" value="${stockQty}" data-stock-input="${utils.escapeHtml(product.id)}" aria-label="Estoque de ${utils.escapeHtml(product.name)}">
+                  <button type="button" class="stock-step" data-stock-step="1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Aumentar estoque de ${utils.escapeHtml(product.name)}">+</button>
+                </div>
+                <span class="stock-badge ${tone}">${stockLabel}</span>
+              </div>
+            </div>
+          </td>
           <td class="col-channels">${channelsHtml}</td>
-          <td class="col-stock">
-            <div class="stock-editor">
-              <button type="button" class="stock-step" data-stock-step="-1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Diminuir estoque de ${utils.escapeHtml(product.name)}">−</button>
-              <input class="stock-input" type="number" min="0" step="1" inputmode="numeric" value="${stockQty}" data-stock-input="${utils.escapeHtml(product.id)}" aria-label="Estoque de ${utils.escapeHtml(product.name)}">
-              <button type="button" class="stock-step" data-stock-step="1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Aumentar estoque de ${utils.escapeHtml(product.name)}">+</button>
-            </div>
-            <span class="stock-badge ${tone}">${stockLabel}</span>
-          </td>
-          <td class="col-actions">
-            <div class="row-actions">
-              <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Ver preços por canal" aria-label="Preços por canal de ${utils.escapeHtml(product.name)}">
-                <svg class="icon"><use href="#i-tag"/></svg>
-              </button>
-              <button type="button" class="icon-btn" data-edit-product="${utils.escapeHtml(product.id)}" title="Editar produto" aria-label="Editar ${utils.escapeHtml(product.name)}">
-                <svg class="icon"><use href="#i-pencil"/></svg>
-              </button>
-              <button type="button" class="icon-btn danger" data-delete-product="${utils.escapeHtml(product.id)}" title="Excluir produto" aria-label="Excluir ${utils.escapeHtml(product.name)}">
-                <svg class="icon"><use href="#i-trash"/></svg>
-              </button>
-            </div>
-          </td>
         </tr>
       `;
     }).join('');

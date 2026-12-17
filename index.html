@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.21">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.22">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.21">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.22">
 </head>
 <body class="auth-pending">
 
@@ -109,7 +109,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.21 · Quadrinhos maiores</p>
+      <p class="sidebar-version">v2.0.22 · Layout do catálogo</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -291,10 +291,8 @@
                 <thead>
                   <tr>
                     <th data-sort-th="name" aria-sort="ascending"><button type="button" class="th-sort" data-sort-key="name" data-sort-label="Produto">Produto</button></th>
-                    <th class="num col-cost" data-sort-th="cost" aria-sort="none"><button type="button" class="th-sort" data-sort-key="cost" data-sort-label="Custo">Custo</button></th>
+                    <th class="col-custoestoque" data-sort-th="cost" aria-sort="none"><span class="ce-head"><button type="button" class="th-sort" data-sort-key="cost" data-sort-label="Custo">Custo</button><span class="ce-head-sep">/</span><button type="button" class="th-sort" data-sort-key="stock" data-sort-label="Estoque">Estoque</button></span></th>
                     <th class="col-channels">Preços por canal <span class="th-sub">venda · taxas · lucro</span></th>
-                    <th data-sort-th="stock" aria-sort="none"><button type="button" class="th-sort" data-sort-key="stock" data-sort-label="Estoque">Estoque</button></th>
-                    <th class="actions-col"><span class="sr-only">Ações</span></th>
                   </tr>
                 </thead>
                 <tbody id="productsTbody"></tbody>
@@ -671,17 +669,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.21"></script>
-  <script src="assets/js/importer.js?v=2.0.21"></script>
-  <script src="assets/js/ui.js?v=2.0.21"></script>
-  <script src="assets/js/auth.js?v=2.0.21"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.21"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.21"></script>
-  <script src="assets/js/app.js?v=2.0.21"></script>
+  <script src="assets/js/store.js?v=2.0.22"></script>
+  <script src="assets/js/importer.js?v=2.0.22"></script>
+  <script src="assets/js/ui.js?v=2.0.22"></script>
+  <script src="assets/js/auth.js?v=2.0.22"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.22"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.22"></script>
+  <script src="assets/js/app.js?v=2.0.22"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.21', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.22', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
