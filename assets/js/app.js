@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const { Store, MARKETPLACES, utils, Toast, Sound, Importer, MIN_MARGIN_PCT } = window.ERP;
+  const { Store, MARKETPLACES, SALES_CHANNELS, utils, Toast, Sound, Importer } = window.ERP;
 
   const VIEWS = ['dashboard', 'products', 'marketplaces'];
   const HASH_BY_VIEW = {
@@ -28,6 +28,8 @@
   let searchQuery = '';
   let pendingSheet = null;
   let pendingSheetMeta = null;
+  let pendingSheetKind = 'catalog';
+  let dialogChannelPrices = {};
   let activeChannelFilter = null;
   let productSortKey = 'name';
   let productSortDir = 'asc';
@@ -123,7 +125,6 @@
     els.lowStockList = $('#lowStockList');
     els.lowStockCard = $('#lowStockCard');
     els.testAlertBtn = $('#testAlertBtn');
-    els.simulateSaleBtn = $('#simulateSaleBtn');
 
     els.kpiGrid = $('#kpiGrid');
     els.channelDashboardGrid = $('#channelDashboardGrid');
@@ -159,13 +160,7 @@
     els.productPrice = $('#productPrice');
     els.productStock = $('#productStock');
     els.productMinStock = $('#productMinStock');
-    els.productChannel = $('#productChannel');
-    els.productCompetition = $('#productCompetition');
-    els.productCompetitionUrl = $('#productCompetitionUrl');
-    els.competitionSearchBtn = $('#competitionSearchBtn');
-    els.productPriceWarning = $('#productPriceWarning');
     els.pricingPreview = $('#pricingPreview');
-    els.channelFloors = $('#channelFloors');
     els.productFormError = $('#productFormError');
 
     els.marketDialog = $('#marketDialog');
@@ -189,7 +184,13 @@
     els.sheetFileName = $('#sheetFileName');
     els.parseSheetBtn = $('#parseSheetBtn');
     els.sheetPreview = $('#sheetPreview');
+    els.importSheetType = $('#importSheetType');
+    els.importChannelField = $('#importChannelField');
+    els.importChannelSelect = $('#importChannelSelect');
+    els.importModeFieldset = $('#importModeFieldset');
     els.importSheetBtn = $('#importSheetBtn');
+    els.importSheetBtnLabel = $('#importSheetBtnLabel');
+    els.importSheetHint = $('#importSheetHint');
     els.importSheetError = $('#importSheetError');
     els.chooseBackupBtn = $('#chooseBackupBtn');
     els.supabaseUrl = $('#supabaseUrl');
@@ -239,7 +240,8 @@
     loadProductSort();
     const bootstrapped = bootstrapInitialCatalog();
     cacheElements();
-    populateChannelSelect();
+    populateImportChannelSelect();
+    syncImportTypeUI();
     Sound.setEnabled(Store.state.settings.sound !== false);
     bindEvents();
     syncSoundUI();
@@ -354,10 +356,10 @@
     els.todayLabel.textContent = text.charAt(0).toUpperCase() + text.slice(1);
   }
 
-  function populateChannelSelect() {
-    if (!els.productChannel) return;
-    els.productChannel.innerHTML = MARKETPLACES.map((market) => (
-      `<option value="${market.id}">${escapeText(market.name)}</option>`
+  function populateImportChannelSelect() {
+    if (!els.importChannelSelect) return;
+    els.importChannelSelect.innerHTML = '<option value="">Detectar automaticamente</option>' + SALES_CHANNELS.map((channel) => (
+      `<option value="${channel.id}">${escapeText(channel.name)}</option>`
     )).join('');
   }
 
@@ -434,13 +436,21 @@
     els.sheetFile.addEventListener('change', handleSheetFile);
 
     els.sheetPaste.addEventListener('input', () => {
-      pendingSheet = null;
-      pendingSheetMeta = null;
-      els.importSheetBtn.disabled = true;
-      els.sheetPreview.hidden = true;
-      els.importSheetError.textContent = '';
+      resetSheetPreview();
       els.sheetFileName.textContent = '';
     });
+
+    if (els.importSheetType) {
+      els.importSheetType.addEventListener('change', syncImportTypeUI);
+    }
+
+    if (els.importChannelSelect) {
+      els.importChannelSelect.addEventListener('change', () => {
+        if (els.sheetPaste.value.trim() && els.importSheetType && els.importSheetType.value === 'channel') {
+          handleParseSheet();
+        }
+      });
+    }
 
     [els.productDialog, els.marketDialog, els.importDialog].forEach((dialog) => {
       if (!dialog) return;
@@ -562,16 +572,6 @@
 
     if (target.closest('#clearDemoBtn')) {
       handleClearDemo();
-      return;
-    }
-
-    if (target.closest('#applySuggestedBtn')) {
-      handleApplySuggested();
-      return;
-    }
-
-    if (target.closest('#competitionSearchBtn')) {
-      handleCompetitionSearch();
       return;
     }
 
@@ -763,7 +763,7 @@
     const issues = Store.catalogIssues();
 
     if (els.reviewBell) {
-      const pending = issues.missingCost.length + issues.belowFloor.length;
+      const pending = issues.missingCost.length;
       els.reviewBell.hidden = pending === 0;
       els.reviewBellCount.textContent = String(pending);
       els.reviewBell.title = pending
@@ -918,7 +918,6 @@
 
       const issues = [];
       if (metrics.missingCost) issues.push(`${metrics.missingCost} sem custo`);
-      if (metrics.belowFloor) issues.push(`${metrics.belowFloor} abaixo do piso`);
       if (metrics.low) issues.push(`${metrics.low} estoque baixo`);
       if (!connected) issues.push('API não conectada');
 
@@ -986,19 +985,6 @@
   function handleSimulateSale() {
     const result = Store.simulateSale();
 
-    if (!result.ok && result.blocked) {
-      Sound.alarm();
-      Toast.danger(
-        'Venda bloqueada pelo piso de 20%',
-        `${result.product.name} no ${result.channelName}: preço ${utils.formatMoney(result.price)}, mas o piso seguro é ${utils.formatMoney(result.floor)}. Ajuste o preço para vender com margem.`,
-        7200
-      );
-      navigate('products');
-      renderAll();
-      window.setTimeout(() => flashProductRow(result.product.id), 60);
-      return;
-    }
-
     if (!result.ok) {
       Toast.warning('Não foi possível vender', result.error);
       return;
@@ -1055,15 +1041,10 @@
   function handleReviewCatalog() {
     navigate('products');
     const issues = Store.catalogIssues();
-    const ordered = [
-      ...issues.missingCost,
-      ...issues.belowFloor
-    ].filter((product, index, list) => (
-      list.findIndex((item) => item.id === product.id) === index
-    ));
+    const missing = issues.missingCost;
 
-    if (!ordered.length) {
-      Toast.success('Catálogo conferido', 'Não há custo ausente nem preço abaixo do piso.');
+    if (!missing.length) {
+      Toast.success('Catálogo conferido', 'Não há custo ausente no catálogo.');
       return;
     }
 
@@ -1071,24 +1052,37 @@
     els.productSearch.value = '';
     renderProducts();
 
-    const product = ordered[0];
-    openProductDialog(product.id, { tab: 'pricing' });
+    const product = missing[0];
+    openProductDialog(product.id, { tab: 'basic' });
+    els.productCost.focus();
+    Toast.warning(
+      'Custo ausente',
+      `${product.sku} · ${product.name}. Informe o custo real para calcular o lucro por canal.`,
+      7000
+    );
+  }
 
-    if (!(Number(product.cost) > 0)) {
-      setProductTab('basic');
-      window.setTimeout(() => els.productCost.focus(), 80);
-      Toast.warning(
-        'Custo ausente',
-        `${product.sku} · ${product.name}. Informe o custo real antes de usar o piso de margem.`,
-        7000
-      );
-    } else {
-      Toast.warning(
-        'Preço abaixo do piso',
-        `${product.sku} · ${product.name}. Ajuste o preço ou a concorrência para atingir pelo menos 20%.`,
-        7000
-      );
-    }
+  function formatPct(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toFixed(1).replace('.', ',') : '0,0';
+  }
+
+  function channelChipHtml(entry) {
+    const logoClass = entry.logo && /\.svg(\?|$)/i.test(entry.logo) ? ' is-svg' : '';
+    const tone = entry.profit >= 0 ? 'ok' : 'bad';
+    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}%)`;
+    return `
+      <div class="cp-chip ${tone}" title="${utils.escapeHtml(title)}">
+        <div class="cp-top">
+          <span class="cp-logo${logoClass}" aria-hidden="true">
+            ${entry.logo ? `<img src="${entry.logo}" alt="">` : utils.escapeHtml(entry.short)}
+          </span>
+          <strong class="cp-price">${utils.formatMoney(entry.price)}</strong>
+        </div>
+        <span class="cp-fee">Taxas ${utils.formatMoney(entry.fees)}</span>
+        <span class="cp-profit">Lucro ${utils.formatMoney(entry.profit)} · ${formatPct(entry.marginPct)}%</span>
+      </div>
+    `;
   }
 
   function renderProducts() {
@@ -1103,13 +1097,7 @@
       els.catalogReview.hidden = issues.total === 0;
       if (issues.total > 0) {
         const missing = issues.missingCost.length;
-        const below = issues.belowFloor.length;
-        const zero = issues.zeroStock.length;
-        const pieces = [];
-        if (missing) pieces.push(`${plural(missing, 'produto sem custo', 'produtos sem custo')}`);
-        if (below) pieces.push(`${plural(below, 'preço abaixo do piso', 'preços abaixo do piso')}`);
-        if (zero) pieces.push(`${plural(zero, 'produto com estoque zero', 'produtos com estoque zero')}`);
-        els.catalogReviewText.textContent = `${pieces.join(' · ')}. Você pode corrigir manualmente cada cadastro.`;
+        els.catalogReviewText.textContent = `${plural(missing, 'produto sem custo', 'produtos sem custo')}. Corrija o cadastro para calcular o lucro real por canal.`;
       }
     }
 
@@ -1124,6 +1112,7 @@
 
     if (activeChannelFilter) {
       filtered = filtered.filter((product) => (
+        Boolean(product.channelPrices && product.channelPrices[activeChannelFilter]) ||
         (product.channel || 'mercadolivre') === activeChannelFilter
       ));
     }
@@ -1145,8 +1134,8 @@
     if (!filtered.length) {
       const isSearch = Boolean(query);
       els.productsTbody.innerHTML = `
-        <tr>
-          <td colspan="6" class="table-empty">
+        <tr class="empty-row">
+          <td colspan="5" class="table-empty">
             <span class="empty-icon"><svg class="icon"><use href="#${isSearch ? 'i-search' : 'i-box'}"/></svg></span>
             <strong>${isSearch ? 'Nenhum produto encontrado' : 'Seu catálogo está vazio'}</strong>
             <p>${isSearch ? 'Tente outro nome ou SKU.' : 'Importe sua planilha ou cadastre o primeiro produto.'}</p>
@@ -1162,51 +1151,28 @@
       const tone = stockQty === 0 ? 'out' : (product.minStock > 0 && stockQty <= product.minStock ? 'low' : 'ok');
       const stockLabel = stockQty === 0 ? 'Sem estoque' : `${utils.formatNumber(stockQty)} un.`;
       const hue = utils.hue(product.name);
-      const pricing = Store.pricingForProduct(product);
-      const suggestion = pricing.suggestion;
-      const suggested = suggestion.available ? suggestion.price : null;
-      const anchor = pricing.anchor;
-      const market = MARKETPLACES.find((item) => item.id === pricing.channel);
-      const channelShort = market ? market.short : '—';
-      const margin = pricing.current;
-      const marginTone = margin.marginOk ? 'ok' : 'bad';
-      const floorLabel = pricing.floorPossible ? utils.formatMoney(pricing.floor) : '—';
-      const priceTitle = pricing.belowFloor
-        ? `Preço abaixo do piso de ${floorLabel} no ${pricing.channelName}`
-        : `Margem líquida de ${utils.formatNumber(margin.marginPct)}% no ${pricing.channelName}`;
-      const suggestDetail = anchor
-        ? `De ${utils.formatMoney(anchor.fullPrice)} · -${utils.formatNumber(anchor.discountPct)}%`
-        : (product.competitionPrice ? 'Ajuste no piso' : 'Informe a concorrência');
+      const entries = Store.channelEntriesFor(product.channelPrices, product.cost);
       const missingCostBadge = !(Number(product.cost) > 0)
         ? '<span class="issue-badge cost">Custo pendente</span>'
         : '';
+      const channelsHtml = entries.length
+        ? `<div class="cp-grid">${entries.map(channelChipHtml).join('')}</div>`
+        : '<span class="cp-empty">Sem preços por canal — importe a aba da planilha.</span>';
 
       return `
         <tr data-product-id="${utils.escapeHtml(product.id)}">
-          <td>
+          <td class="col-product">
             <div class="prod-cell">
               <span class="prod-avatar" style="--h:${hue}">${utils.escapeHtml(utils.initials(product.name))}</span>
               <div class="prod-info">
                 <strong title="${utils.escapeHtml(product.name)}">${utils.escapeHtml(product.name)}</strong>
-                <span>SKU ${utils.escapeHtml(product.sku)} · ${utils.escapeHtml(channelShort)} · margem ${utils.formatNumber(margin.marginPct)}%</span>
+                <span>SKU ${utils.escapeHtml(product.sku)} · ${plural(entries.length, 'canal', 'canais')}</span>
                 ${missingCostBadge}
               </div>
             </div>
           </td>
           <td class="num col-cost">${utils.formatMoney(product.cost || 0)}</td>
-          <td>
-            <div class="price-summary ${pricing.belowFloor ? 'is-below' : ''}" title="${utils.escapeHtml(priceTitle)}">
-              <strong>${utils.formatMoney(product.price)}</strong>
-              <span class="price-meta">piso ${floorLabel} · <em class="${marginTone}">${utils.formatNumber(margin.marginPct)}%</em></span>
-              ${pricing.belowFloor ? '<span class="price-alert">Abaixo do piso de 20%</span>' : ''}
-            </div>
-          </td>
-          <td class="col-suggest">
-            <div class="suggest-summary">
-              <strong>${suggested != null ? utils.formatMoney(suggested) : '—'}</strong>
-              <span>${utils.escapeHtml(suggestDetail)}</span>
-            </div>
-          </td>
+          <td class="col-channels">${channelsHtml}</td>
           <td class="col-stock">
             <div class="stock-editor">
               <button type="button" class="stock-step" data-stock-step="-1" data-stock-id="${utils.escapeHtml(product.id)}" aria-label="Diminuir estoque de ${utils.escapeHtml(product.name)}">−</button>
@@ -1215,9 +1181,9 @@
             </div>
             <span class="stock-badge ${tone}">${stockLabel}</span>
           </td>
-          <td>
+          <td class="col-actions">
             <div class="row-actions">
-              <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Precificação e concorrência" aria-label="Precificar ${utils.escapeHtml(product.name)}">
+              <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Ver preços por canal" aria-label="Preços por canal de ${utils.escapeHtml(product.name)}">
                 <svg class="icon"><use href="#i-tag"/></svg>
               </button>
               <button type="button" class="icon-btn" data-edit-product="${utils.escapeHtml(product.id)}" title="Editar produto" aria-label="Editar ${utils.escapeHtml(product.name)}">
@@ -1241,14 +1207,11 @@
       els.productCost,
       els.productPrice,
       els.productStock,
-      els.productMinStock,
-      els.productCompetition
+      els.productMinStock
     ].forEach((input) => {
       input.classList.remove('is-invalid');
       input.removeAttribute('aria-invalid');
     });
-    els.productPriceWarning.hidden = true;
-    els.productPriceWarning.textContent = '';
   }
 
   function setProductTab(tab) {
@@ -1268,6 +1231,7 @@
     els.productForm.reset();
     clearProductErrors();
     els.productId.value = '';
+    dialogChannelPrices = {};
 
     let product = null;
     if (productId) {
@@ -1283,18 +1247,11 @@
       els.productPrice.value = product.price.toFixed(2).replace('.', ',');
       els.productStock.value = String(product.stock);
       els.productMinStock.value = String(product.minStock);
-      els.productChannel.value = product.channel || 'mercadolivre';
-      els.productCompetition.value = product.competitionPrice
-        ? product.competitionPrice.toFixed(2).replace('.', ',')
-        : '';
-      els.productCompetitionUrl.value = product.competitionUrl || '';
+      dialogChannelPrices = Store.channelPricesFor(product);
     } else {
-      els.productChannel.value = 'mercadolivre';
       els.productCost.value = '';
       els.productStock.value = '0';
       els.productMinStock.value = '0';
-      els.productCompetition.value = '';
-      els.productCompetitionUrl.value = '';
     }
 
     setProductTab(opts.tab === 'pricing' ? 'pricing' : 'basic');
@@ -1303,7 +1260,7 @@
     els.productDialog.showModal();
     window.setTimeout(() => {
       if (opts.tab === 'pricing') {
-        els.productCompetition.focus();
+        els.productPrice.focus();
       } else {
         els.productSku.focus();
         if (!product) els.productSku.select();
@@ -1314,16 +1271,12 @@
   function productFromForm() {
     const cost = utils.parseMoney(els.productCost.value);
     const price = utils.parseMoney(els.productPrice.value);
-    const competition = utils.parseMoney(els.productCompetition.value);
     return {
       id: els.productId.value,
       sku: els.productSku.value,
       name: els.productName.value,
       cost: Number.isFinite(cost) ? Math.max(0, cost) : 0,
-      price: Number.isFinite(price) ? Math.max(0, price) : 0,
-      competitionPrice: Number.isFinite(competition) && competition > 0 ? competition : null,
-      competitionUrl: els.productCompetitionUrl.value,
-      channel: els.productChannel.value || 'mercadolivre'
+      price: Number.isFinite(price) ? Math.max(0, price) : 0
     };
   }
 
@@ -1344,175 +1297,38 @@
     `;
   }
 
-  function renderChannelFloors(pricing) {
-    if (!els.channelFloors) return;
-    const draftPrice = utils.parseMoney(els.productPrice.value);
-    const salePrice = Number.isFinite(draftPrice) ? draftPrice : pricing.current.price;
-
-    els.channelFloors.innerHTML = `
-      <p class="channel-floors-title">Valor real da venda por canal</p>
-      <div class="floor-grid channel-real-grid">
-        ${pricing.channels.map((channel) => {
-          const active = channel.id === pricing.channel;
-          const market = MARKETPLACES.find((item) => item.id === channel.id);
-          const margin = Store.priceMargin(salePrice, productFromForm().cost, channel.id);
-          const below = !margin.marginOk;
-          return `
-            <div class="floor-item channel-real-item ${active ? 'is-active' : ''} ${below ? 'is-below' : ''}">
-              <div class="channel-real-head">
-                ${marketplaceLogo(market, 'compact')}
-              </div>
-              <span class="floor-value">Venda ${utils.formatMoney(salePrice)}</span>
-              <span class="floor-fee">Taxas ${utils.formatMoney(margin.totalFees)}</span>
-              <strong class="floor-profit ${below ? 'bad' : 'ok'}">Lucro ${utils.formatMoney(margin.net)}</strong>
-              <em class="floor-margin ${below ? 'bad' : 'ok'}">${utils.formatNumber(margin.marginPct)}% líquido</em>
-              <span class="floor-fee">Piso ${channel.possible ? utils.formatMoney(channel.floor) : '—'}</span>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  }
-
   function renderPricingPreview() {
-    if (!els.pricingPreview || !els.productChannel) return;
-    const draft = productFromForm();
-    const pricing = Store.pricingForProduct(draft);
-    const margin = pricing.current;
-    const suggestion = pricing.suggestion;
-    const suggested = suggestion.available ? suggestion.price : null;
-    const suggestedMargin = pricing.suggestedMargin;
-    const anchor = pricing.anchor;
-    const parsedPrice = utils.parseMoney(els.productPrice.value);
-    const hasPrice = Number.isFinite(parsedPrice) && parsedPrice > 0;
-    const below = hasPrice && pricing.belowFloor;
-    const impossible = !pricing.floorPossible;
-    const statusLabel = impossible
-      ? 'Taxas inviáveis'
-      : !hasPrice
-        ? 'Informe o preço'
-        : below
-          ? 'Abaixo do piso'
-          : 'Dentro do piso';
-    const statusTone = impossible || below ? 'red' : !hasPrice ? 'gray' : 'green';
+    if (!els.pricingPreview) return;
+    const costRaw = els.productCost ? utils.parseMoney(els.productCost.value) : NaN;
+    const existing = els.productId.value
+      ? Store.state.products.find((item) => item.id === els.productId.value)
+      : null;
+    const cost = Number.isFinite(costRaw) ? Math.max(0, costRaw) : (existing ? Number(existing.cost) || 0 : 0);
+    const entries = Store.channelEntriesFor(dialogChannelPrices, cost);
 
-    els.productPriceWarning.hidden = !below && !impossible;
-    if (impossible) {
-      els.productPriceWarning.textContent = 'As taxas do canal não permitem uma margem de 20%. Reduza a comissão ou a tarifa fixa.';
-    } else if (below) {
-      els.productPriceWarning.textContent = `Atenção: o preço de venda está abaixo do piso de 20% no ${pricing.channelName}. Vendas abaixo de ${utils.formatMoney(pricing.floor)} serão bloqueadas.`;
-    } else {
-      els.productPriceWarning.textContent = '';
-    }
-
-    let suggestionNote = 'Informe a concorrência para calcular';
-    if (suggestion.available) {
-      if (suggestion.reason === 'competition') suggestionNote = 'logo abaixo da concorrência';
-      else if (suggestion.reason === 'competition-below-floor') suggestionNote = 'concorrência abaixo do seu piso';
-      else suggestionNote = 'ajustado ao piso de 20%';
+    if (!entries.length) {
+      els.pricingPreview.innerHTML = `
+        <div class="pricing-preview-head">
+          <div>
+            <p class="pricing-preview-title">Preços por canal</p>
+            <p class="pricing-preview-sub">Nenhum preço por canal cadastrado para este SKU.</p>
+          </div>
+        </div>
+        <p class="anchor-empty">Importe a aba do canal em Importar planilha → Preços por canal para preencher venda, taxas e lucro automaticamente.</p>
+      `;
+      return;
     }
 
     els.pricingPreview.innerHTML = `
       <div class="pricing-preview-head">
         <div>
-          <p class="pricing-preview-title">Precificação no ${escapeText(pricing.channelName)}</p>
-          <p class="pricing-preview-sub">Comissão ${utils.formatNumber(pricing.floorInfo.commissionPct)}% + tarifa ${utils.formatMoney(pricing.floorInfo.fixedFee)} por unidade</p>
+          <p class="pricing-preview-title">Preços por canal</p>
+          <p class="pricing-preview-sub">Custo no cálculo: ${utils.formatMoney(cost)} · lucro = venda − custo − taxas</p>
         </div>
-        <span class="status-pill tone-${statusTone}">
-          <span class="dot"></span>
-          ${statusLabel}
-        </span>
+        <span class="count-pill soft">${plural(entries.length, 'canal', 'canais')}</span>
       </div>
-
-      <div class="pricing-metrics">
-        <div class="pricing-metric">
-          <span>Piso de 20%</span>
-          <strong>${pricing.floorPossible ? utils.formatMoney(pricing.floor) : 'Impossível'}</strong>
-          <em>preço mínimo seguro</em>
-        </div>
-        <div class="pricing-metric">
-          <span>Margem no preço atual</span>
-          <strong class="${margin.marginOk ? 'ok' : 'bad'}">${utils.formatMoney(margin.net)}</strong>
-          <em class="${margin.marginOk ? 'ok' : 'bad'}">${utils.formatNumber(margin.marginPct)}% líquido</em>
-        </div>
-        <div class="pricing-metric">
-          <span>Preço sugerido</span>
-          <strong>${suggested != null ? utils.formatMoney(suggested) : '—'}</strong>
-          <em>${escapeText(suggestionNote)}</em>
-        </div>
-        <div class="pricing-metric">
-          <span>Margem no sugerido</span>
-          <strong class="${suggestedMargin && suggestedMargin.marginOk ? 'ok' : ''}">${suggestedMargin ? utils.formatMoney(suggestedMargin.net) : '—'}</strong>
-          <em>${suggestedMargin ? `${utils.formatNumber(suggestedMargin.marginPct)}% líquido` : 'sem concorrência'}</em>
-        </div>
-      </div>
-
-      ${anchor ? `
-        <div class="anchor-preview">
-          <div class="anchor-de">
-            <span>De</span>
-            <strong><s>${utils.formatMoney(anchor.fullPrice)}</s></strong>
-          </div>
-          <div class="anchor-por">
-            <span>Por</span>
-            <strong>${utils.formatMoney(anchor.por)}</strong>
-          </div>
-          <div class="anchor-off">
-            <span>Desconto</span>
-            <strong>-${utils.formatNumber(anchor.discountPct)}%</strong>
-            <em>${utils.formatMoney(anchor.discount)}</em>
-          </div>
-        </div>
-      ` : '<p class="anchor-empty">Informe o preço da concorrência para calcular o preço sugerido e a âncora De/Por.</p>'}
-
-      ${suggestion.reason === 'competition-below-floor' ? `
-        <p class="pricing-note danger">
-          A concorrência está abaixo do seu piso de 20%. Para não perder margem, o sugerido foi elevado ao piso mínimo.
-        </p>
-      ` : ''}
-
-      ${suggested != null ? `
-        <button type="button" class="btn btn-soft btn-sm" id="applySuggestedBtn">
-          <svg class="icon"><use href="#i-check"/></svg>
-          Aplicar preço sugerido de ${utils.formatMoney(suggested)}
-        </button>
-      ` : ''}
+      <div class="cp-grid cp-grid-modal">${entries.map(channelChipHtml).join('')}</div>
     `;
-
-    renderChannelFloors(pricing);
-  }
-
-  function handleCompetitionSearch() {
-    const name = els.productName.value.trim();
-    if (!name) {
-      Toast.warning('Informe o nome do produto', 'O nome é usado para montar a busca da concorrência.');
-      els.productName.focus();
-      setProductTab('basic');
-      return;
-    }
-
-    const url = `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(name)}`;
-    window.open(url, '_blank', 'noopener');
-    Toast.info(
-      'Busca aberta',
-      'Compare os anúncios equivalentes e cole o menor preço no campo de concorrência.'
-    );
-  }
-
-  function handleApplySuggested() {
-    const pricing = Store.pricingForProduct(productFromForm());
-    if (!pricing.suggestion.available) {
-      Toast.warning('Sem preço de concorrência', 'Preencha o preço da concorrência para calcular o preço sugerido.');
-      els.productCompetition.focus();
-      return;
-    }
-    els.productPrice.value = pricing.suggestion.price.toFixed(2).replace('.', ',');
-    els.productPrice.classList.remove('is-invalid');
-    renderPricingPreview();
-    Toast.info(
-      'Preço sugerido aplicado',
-      `${utils.formatMoney(pricing.suggestion.price)} · margem de ${utils.formatNumber(pricing.suggestedMargin.marginPct)}% no ${pricing.channelName}.`
-    );
   }
 
   function handleProductSubmit(event) {
@@ -1522,7 +1338,6 @@
     const stockText = els.productStock.value.trim();
     const minStockText = els.productMinStock.value.trim();
     const costText = els.productCost.value.trim();
-    const competitionText = els.productCompetition.value.trim();
 
     const result = Store.saveProduct({
       id: els.productId.value,
@@ -1531,10 +1346,7 @@
       cost: costText === '' ? 0 : utils.parseMoney(costText),
       price: utils.parseMoney(els.productPrice.value),
       stock: utils.hasDigits(stockText) ? Number(stockText) : NaN,
-      minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN),
-      competitionPrice: competitionText === '' ? null : utils.parseMoney(competitionText),
-      competitionUrl: els.productCompetitionUrl.value,
-      channel: els.productChannel.value
+      minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN)
     });
 
     if (!result.ok) {
@@ -1544,8 +1356,7 @@
         cost: els.productCost,
         price: els.productPrice,
         stock: els.productStock,
-        minStock: els.productMinStock,
-        competitionPrice: els.productCompetition
+        minStock: els.productMinStock
       };
 
       let firstInvalid = null;
@@ -1562,26 +1373,16 @@
         || Object.values(result.errors)[0]
         || 'Verifique os campos destacados.';
 
-      if (firstInvalid) {
-        if (result.errors.competitionPrice) setProductTab('pricing');
-        firstInvalid.focus();
-      }
+      if (firstInvalid) firstInvalid.focus();
       return;
     }
 
     els.productDialog.close();
 
-    if (result.warning) {
-      Toast.warning(
-        'Produto salvo com alerta',
-        `${result.product.name}: preço abaixo do piso de ${utils.formatMoney(result.warning.floor)} no ${result.warning.channel}. Vendas abaixo desse valor serão bloqueadas.`
-      );
-    } else {
-      Toast.success(
-        result.created ? 'Produto cadastrado' : 'Produto atualizado',
-        `${result.product.name} · ${utils.formatMoney(result.product.price)} · margem ${utils.formatNumber(result.pricing.current.marginPct)}%`
-      );
-    }
+    Toast.success(
+      result.created ? 'Produto cadastrado' : 'Produto atualizado',
+      `${result.product.name} · preço base ${utils.formatMoney(result.product.price)} · custo ${utils.formatMoney(result.product.cost)}`
+    );
 
     renderAll();
     queueAutoSync();
@@ -1821,8 +1622,42 @@
     );
   }
 
+  function resetSheetPreview() {
+    pendingSheet = null;
+    pendingSheetMeta = null;
+    if (els.importSheetBtn) els.importSheetBtn.disabled = true;
+    if (els.sheetPreview) {
+      els.sheetPreview.hidden = true;
+      els.sheetPreview.innerHTML = '';
+    }
+    if (els.importSheetError) els.importSheetError.textContent = '';
+  }
+
+  function syncImportTypeUI() {
+    const type = els.importSheetType && els.importSheetType.value === 'channel' ? 'channel' : 'catalog';
+    const isChannel = type === 'channel';
+    if (els.importChannelField) els.importChannelField.hidden = !isChannel;
+    if (els.importModeFieldset) els.importModeFieldset.hidden = isChannel;
+    if (els.importSheetBtnLabel) {
+      els.importSheetBtnLabel.textContent = isChannel ? 'Importar preços do canal' : 'Importar planilha';
+    }
+    if (els.importSheetHint) {
+      els.importSheetHint.textContent = isChannel
+        ? 'Cole a aba de preços do canal (WhatsApp, Mercado Livre, Shopee, TikTok Shop, Amazon, Magalu, OLX ou Facebook). Pode colar com as linhas de título acima do cabeçalho; o canal é detectado pelo título ou você escolhe acima.'
+        : 'Use cabeçalho com nome/produto, SKU, custo e estoque. Também aceita CSV separado por vírgula ou ponto e vírgula, e arquivos CSV/TSV exportados das abas.';
+    }
+    if (els.sheetPaste) {
+      els.sheetPaste.placeholder = isChannel
+        ? 'Cole aqui a aba de preços por canal (SKU, Produto, Custo, Preço, Taxas…)\nPode colar direto do Google Sheets.'
+        : 'nome;sku;custo;estoque\nFone Bluetooth;FON-001;85,00;12\nCapa iPhone 15;CAP-015;12,00;40';
+    }
+    resetSheetPreview();
+  }
+
   function openImportDialog() {
     pendingSheet = null;
+    pendingSheetMeta = null;
+    pendingSheetKind = 'catalog';
     if (els.sheetSyncUrl) {
       els.sheetSyncUrl.value = Store.state.settings.sheetSyncUrl || '';
     }
@@ -1830,14 +1665,12 @@
       els.supabaseUrl.value = Store.state.settings.supabaseUrl || '';
       els.supabaseAnonKey.value = Store.state.settings.supabaseAnonKey || '';
     }
-    pendingSheetMeta = null;
     els.sheetPaste.value = '';
     els.sheetFileName.textContent = '';
     els.sheetFile.value = '';
-    els.importSheetError.textContent = '';
-    els.sheetPreview.hidden = true;
-    els.sheetPreview.innerHTML = '';
-    els.importSheetBtn.disabled = true;
+    if (els.importSheetType) els.importSheetType.value = 'catalog';
+    if (els.importChannelSelect) els.importChannelSelect.value = '';
+    syncImportTypeUI();
     setImportTab('sheet');
     updateDemoZone();
     els.importDialog.showModal();
@@ -1852,13 +1685,24 @@
     els.sheetFileName.textContent = file.name;
     const reader = new FileReader();
     reader.onload = () => {
-      els.sheetPaste.value = String(reader.result || '');
+      const bytes = new Uint8Array(reader.result);
+      let text = '';
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      } catch (error) {
+        try {
+          text = new TextDecoder('macintosh').decode(bytes);
+        } catch (fallbackError) {
+          text = new TextDecoder('latin1').decode(bytes);
+        }
+      }
+      els.sheetPaste.value = text;
       handleParseSheet();
     };
     reader.onerror = () => {
       Toast.danger('Falha ao ler o arquivo', 'Não foi possível abrir o CSV selecionado.');
     };
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   }
 
   function handleParseSheet() {
@@ -1868,63 +1712,101 @@
     pendingSheetMeta = null;
     els.importSheetBtn.disabled = true;
 
+    const type = els.importSheetType && els.importSheetType.value === 'channel' ? 'channel' : 'catalog';
+    pendingSheetKind = type;
+
     try {
-      const result = Importer.parse(els.sheetPaste.value);
-      pendingSheet = result.products;
-      pendingSheetMeta = result;
+      if (type === 'channel') {
+        const selected = els.importChannelSelect ? els.importChannelSelect.value : '';
+        const result = Importer.parseChannelPrices(els.sheetPaste.value, selected || null);
+        pendingSheet = result.items;
+        pendingSheetMeta = result;
 
-      if (!result.products.length) {
-        els.importSheetError.textContent = 'Nenhum produto válido foi encontrado. Confira o cabeçalho e as linhas da planilha.';
-        return;
+        if (!result.items.length) {
+          els.importSheetError.textContent = 'Nenhum SKU com preço válido foi encontrado. Confira se a aba é de preços por canal e se o canal está correto.';
+          return;
+        }
+
+        renderSheetPreview(result, 'channel');
+      } else {
+        const result = Importer.parse(els.sheetPaste.value);
+        pendingSheet = result.products;
+        pendingSheetMeta = result;
+
+        if (!result.products.length) {
+          els.importSheetError.textContent = 'Nenhum produto válido foi encontrado. Confira o cabeçalho e as linhas da planilha.';
+          return;
+        }
+
+        renderSheetPreview(result, 'catalog');
       }
-
-      renderSheetPreview(result);
       els.importSheetBtn.disabled = false;
     } catch (error) {
       els.importSheetError.textContent = error.message || 'Não foi possível analisar a planilha.';
     }
   }
 
-  function renderSheetPreview(result) {
-    const previewRows = result.products.slice(0, 5).map((product) => {
-      const price = product.price != null
-        ? product.price
-        : Store.recommendedPriceFor(product, product.channel);
-      return `
+  function renderSheetPreview(result, kind) {
+    const isChannel = kind === 'channel';
+    let previewRows = '';
+    const headers = [];
+
+    if (isChannel) {
+      const items = result.items || [];
+      previewRows = items.slice(0, 6).map((item) => {
+        const cost = item.cost == null ? 0 : item.cost;
+        const profit = utils.round2(item.price - cost - item.fees);
+        const marginPct = item.price > 0 ? (profit / item.price) * 100 : 0;
+        return `
+          <tr>
+            <td class="mono">${escapeText(item.sku)}</td>
+            <td>${escapeText(item.name || '—')}</td>
+            <td class="num">${item.cost == null ? '—' : utils.formatMoney(item.cost)}</td>
+            <td class="num">${utils.formatMoney(item.price)}</td>
+            <td class="num">${utils.formatMoney(item.fees)}</td>
+            <td class="num ${profit >= 0 ? '' : 'preview-bad'}">${utils.formatMoney(profit)}</td>
+            <td class="num ${profit >= 0 ? '' : 'preview-bad'}">${formatPct(marginPct)}%</td>
+          </tr>
+        `;
+      }).join('');
+      headers.push('SKU', 'Produto', 'Custo', 'Venda', 'Taxas', 'Lucro', 'Margem');
+    } else {
+      const products = result.products || [];
+      previewRows = products.slice(0, 5).map((product) => `
         <tr>
           <td>${escapeText(product.name)}</td>
           <td class="mono">${escapeText(product.sku)}</td>
           <td class="num">${utils.formatMoney(product.cost)}</td>
           <td class="num">${utils.formatNumber(product.stock)}</td>
-          <td class="num">${utils.formatMoney(price)}</td>
+          <td class="num">${product.price != null ? utils.formatMoney(product.price) : '—'}</td>
         </tr>
-      `;
-    }).join('');
+      `).join('');
+      headers.push('Produto', 'SKU', 'Custo', 'Estoque', 'Venda');
+    }
 
-    const warnings = result.warnings.slice(0, 4).map((warning) => `<li>${escapeText(warning)}</li>`).join('');
-    const skipped = result.skipped.slice(0, 4).map((item) => `<li>Linha ${item.line}: ${escapeText(item.reason)}</li>`).join('');
-    const extra = result.products.length > 5
-      ? `<p class="muted small">Mostrando 5 de ${result.products.length} produtos.</p>`
+    const lines = isChannel ? (result.items || []) : (result.products || []);
+    const warnings = (result.warnings || []).slice(0, 4).map((warning) => `<li>${escapeText(warning)}</li>`).join('');
+    const skipped = (result.skipped || []).slice(0, 4).map((item) => `<li>Linha ${item.line}: ${escapeText(item.reason)}</li>`).join('');
+    const shown = isChannel ? 6 : 5;
+    const extra = lines.length > shown
+      ? `<p class="muted small">Mostrando ${shown} de ${lines.length} ${isChannel ? 'SKUs' : 'produtos'}.</p>`
       : '';
+    const subtitle = isChannel
+      ? `Separador: ${escapeText(result.delimiter)} · Canal: ${escapeText(result.channelName)}${result.channelDetected ? ' (detectado pelo título)' : ''} · Atualiza preço e taxas por SKU.`
+      : `Separador detectado: ${escapeText(result.delimiter)}. Cabeçalho ${result.headerDetected ? 'reconhecido' : 'não encontrado (usei a ordem nome, SKU, custo, estoque).'}`;
 
     els.sheetPreview.innerHTML = `
       <div class="preview-head">
         <div>
           <strong>Prévia da importação</strong>
-          <p>Separador detectado: ${escapeText(result.delimiter)}. Cabeçalho ${result.headerDetected ? 'reconhecido' : 'não encontrado (usei a ordem nome, SKU, custo, estoque).'}</p>
+          <p>${subtitle}</p>
         </div>
-        <span class="count-pill soft">${result.products.length} válidos</span>
+        <span class="count-pill soft">${lines.length} ${isChannel ? 'SKUs' : 'válidos'}</span>
       </div>
       <div class="preview-table-wrap">
         <table class="preview-table">
           <thead>
-            <tr>
-              <th>Produto</th>
-              <th>SKU</th>
-              <th class="num">Custo</th>
-              <th class="num">Estoque</th>
-              <th class="num">Venda</th>
-            </tr>
+            <tr>${headers.map((label, index) => `<th${index >= (isChannel ? 2 : 2) && label !== 'Produto' && label !== 'SKU' ? ' class="num"' : ''}>${label}</th>`).join('')}</tr>
           </thead>
           <tbody>${previewRows}</tbody>
         </table>
@@ -1940,6 +1822,31 @@
     if (!pendingSheet) {
       handleParseSheet();
       if (!pendingSheet) return;
+    }
+
+    if (pendingSheetKind === 'channel') {
+      const meta = pendingSheetMeta || {};
+      const result = Store.importChannelPrices(pendingSheet, { channel: meta.channel });
+      if (!result.ok) {
+        els.importSheetError.textContent = result.error || 'Não foi possível importar os preços do canal.';
+        return;
+      }
+
+      els.importDialog.close();
+      renderAll();
+      queueAutoSync();
+
+      const summary = `${result.channelName}: ${plural(result.updated, 'SKU atualizado', 'SKUs atualizados')}${result.added ? ` e ${plural(result.added, 'produto adicionado', 'produtos adicionados')}` : ''}.`;
+      if (result.errors && result.errors.length) {
+        Toast.warning(
+          'Preços importados com avisos',
+          `${summary} ${plural(result.errors.length, 'linha ignorada', 'linhas ignoradas')}.`,
+          7000
+        );
+      } else {
+        Toast.success('Preços do canal importados', `${summary} Sincronizando com o Supabase.`);
+      }
+      return;
     }
 
     const modeInput = document.querySelector('input[name="importMode"]:checked');

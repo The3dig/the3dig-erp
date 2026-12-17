@@ -2577,3 +2577,192 @@ body.auth-pending .app { display: none; }
   height: 30px;
   flex-shrink: 0;
 }
+
+
+/* =========================================================
+   Preços por canal (v2.0.19)
+   ========================================================= */
+
+.th-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 8.5px;
+  font-weight: 550;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted-2);
+}
+
+.col-product { min-width: 176px; max-width: 250px; }
+.col-product .prod-info strong { max-width: 214px; }
+.col-channels { min-width: 320px; width: 100%; }
+.col-stock { white-space: nowrap; }
+.col-actions { width: 92px; }
+
+.cp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 4px;
+}
+
+.cp-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  line-height: 1.28;
+}
+
+.cp-chip.bad {
+  border-color: var(--red-line);
+  background: #fffafa;
+}
+
+.cp-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cp-logo {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .06);
+}
+
+.cp-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 1.5px;
+  object-fit: contain;
+}
+
+.cp-logo.is-svg img { padding: 0; }
+
+.cp-price {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-fee {
+  overflow: hidden;
+  font-size: 9px;
+  color: var(--muted-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-profit {
+  overflow: hidden;
+  font-size: 9.5px;
+  font-weight: 750;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-chip.bad .cp-profit { color: var(--red); }
+
+.cp-empty {
+  display: inline-block;
+  padding: 6px 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  font-size: 10.5px;
+  color: var(--muted-2);
+}
+
+.cp-grid-modal {
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 6px;
+}
+
+.cp-grid-modal .cp-chip { padding: 8px 9px; gap: 2px; border-radius: 10px; }
+.cp-grid-modal .cp-top { gap: 6px; }
+.cp-grid-modal .cp-logo { width: 22px; height: 22px; border-radius: 6px; }
+.cp-grid-modal .cp-price { font-size: 12.5px; }
+.cp-grid-modal .cp-fee { font-size: 10.5px; }
+.cp-grid-modal .cp-profit { font-size: 10.5px; }
+
+.preview-table td.preview-bad { color: var(--red); font-weight: 700; }
+
+@media (max-width: 720px) {
+  .table-card .table-wrap { overflow: visible; }
+  .table-card table { display: block; width: 100%; }
+  .table-card thead { display: none; }
+  .table-card tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+  }
+  .table-card tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px 10px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: var(--shadow-sm);
+  }
+  .table-card tbody tr:hover { background: #fff; }
+  .table-card tbody td { display: block; padding: 0; border: 0; }
+  .table-card tbody td.col-product { grid-column: 1 / -1; max-width: none; }
+  .table-card tbody td.col-product .prod-info strong {
+    max-width: 100%;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .table-card tbody td.col-cost { display: none; }
+  .table-card tbody td.col-channels { grid-column: 1 / -1; min-width: 0; width: auto; }
+  .table-card tbody td.col-stock {
+    grid-column: 1 / 2;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .table-card tbody td.col-stock .stock-editor { margin-bottom: 0; }
+  .table-card tbody td.col-actions {
+    grid-column: 2 / 3;
+    width: auto;
+    display: flex;
+    align-items: center;
+  }
+  .table-card tbody tr.empty-row {
+    display: block;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .table-card tbody tr.empty-row td.table-empty { display: block; padding: 36px 16px !important; }
+  .table-card .cp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .table-card .cp-chip { padding: 7px 8px; }
+  .table-card .cp-logo { width: 20px; height: 20px; }
+  .table-card .cp-price { font-size: 12px; }
+  .table-card .cp-fee,
+  .table-card .cp-profit { font-size: 10px; }
+}

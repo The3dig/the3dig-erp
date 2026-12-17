@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.18">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.19">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.18">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.19">
 </head>
 <body class="auth-pending">
 
@@ -109,7 +109,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.18 · Senha + Estoque + Logos</p>
+      <p class="sidebar-version">v2.0.19 · Preços por canal</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -292,8 +292,7 @@
                   <tr>
                     <th data-sort-th="name" aria-sort="ascending"><button type="button" class="th-sort" data-sort-key="name" data-sort-label="Produto">Produto</button></th>
                     <th class="num col-cost" data-sort-th="cost" aria-sort="none"><button type="button" class="th-sort" data-sort-key="cost" data-sort-label="Custo">Custo</button></th>
-                    <th>Preço / Piso 20%</th>
-                    <th class="col-suggest">Sugerido / De</th>
+                    <th class="col-channels">Preços por canal <span class="th-sub">venda · taxas · lucro</span></th>
                     <th data-sort-th="stock" aria-sort="none"><button type="button" class="th-sort" data-sort-key="stock" data-sort-label="Estoque">Estoque</button></th>
                     <th class="actions-col"><span class="sr-only">Ações</span></th>
                   </tr>
@@ -305,7 +304,7 @@
 
           <p class="backup-note">
             <svg class="icon"><use href="#i-shield"/></svg>
-            Os dados ficam no LocalStorage deste navegador. Exporte um backup em JSON antes de trocar de computador.
+            Os dados ficam no navegador e são sincronizados com o banco central Supabase. Exporte um backup JSON antes de trocar de computador.
           </p>
         </section>
 
@@ -377,7 +376,7 @@
               <input type="text" id="productCost" inputmode="decimal" placeholder="0,00" autocomplete="off">
             </label>
             <label class="field">
-              <span>Preço de venda (R$)</span>
+              <span>Preço base (R$)</span>
               <input type="text" id="productPrice" inputmode="decimal" placeholder="0,00" autocomplete="off" required>
             </label>
           </div>
@@ -391,35 +390,12 @@
               <input type="text" id="productMinStock" inputmode="numeric" placeholder="0" autocomplete="off">
             </label>
           </div>
-          <p class="field-warning" id="productPriceWarning" hidden></p>
           <p class="form-hint">O alerta visual e sonoro dispara quando o estoque fica igual ou abaixo do mínimo.</p>
         </section>
 
         <section class="modal-panel" data-product-panel="pricing" hidden>
-          <div class="field-row">
-            <label class="field">
-              <span>Canal de referência</span>
-              <select id="productChannel"></select>
-            </label>
-            <label class="field">
-              <span>Preço da concorrência (R$)</span>
-              <input type="text" id="productCompetition" inputmode="decimal" placeholder="Ex: 199,90" autocomplete="off">
-            </label>
-          </div>
-          <label class="field">
-            <span>Link do anúncio concorrente <em>(opcional)</em></span>
-            <input type="text" id="productCompetitionUrl" maxlength="500" placeholder="https://…" autocomplete="off" spellcheck="false">
-          </label>
-          <div class="competition-tools">
-            <button type="button" class="btn btn-ghost btn-sm" id="competitionSearchBtn">
-              <svg class="icon"><use href="#i-search"/></svg>
-              Buscar concorrência na web
-            </button>
-            <span class="muted small">Abre o Google Shopping com o nome do produto. Copie o menor preço e cole no campo acima.</span>
-          </div>
           <div class="pricing-preview" id="pricingPreview"></div>
-          <div class="channel-floors" id="channelFloors"></div>
-          <p class="form-hint">O piso de 20% considera custo + comissão + tarifa fixa do canal. O preço sugerido fica logo abaixo da concorrência, sem furar esse piso.</p>
+          <p class="form-hint">Preços, taxas e lucro por canal vêm das abas da planilha (Importar planilha → Preços por canal). O lucro é preço − custo − taxas; o percentual é a margem sobre o preço de venda.</p>
         </section>
 
         <p class="form-error" id="productFormError" role="alert"></p>
@@ -460,7 +436,7 @@
           </label>
         </div>
         <p class="form-hint">
-          Piso de 20% = (custo + tarifa fixa) ÷ (1 − comissão% − 20%). Ajuste os valores conforme o seu contrato real.
+          Taxas usadas nas integrações oficiais por API. Os preços e taxas por canal exibidos no catálogo vêm da planilha importada em Importar planilha → Preços por canal.
         </p>
         <div class="modal-divider"></div>
         <p class="modal-section-label">Credenciais da API <em>(opcional)</em></p>
@@ -542,10 +518,27 @@
           </div>
         </div>
 
+        <div class="field-row">
+          <label class="field">
+            <span>Tipo de planilha</span>
+            <select id="importSheetType">
+              <option value="catalog">Catálogo (nome, SKU, custo, estoque)</option>
+              <option value="channel">Preços por canal (aba WhatsApp, Mercado Livre, Shopee…)</option>
+            </select>
+          </label>
+          <label class="field" id="importChannelField" hidden>
+            <span>Canal da planilha</span>
+            <select id="importChannelSelect">
+              <option value="">Detectar automaticamente</option>
+            </select>
+          </label>
+        </div>
+
         <label class="field">
           <span>Dados da planilha</span>
           <textarea id="sheetPaste" rows="8" placeholder="nome;sku;custo;estoque&#10;Fone Bluetooth;FON-001;85,00;12&#10;Capa iPhone 15;CAP-015;12,00;40" spellcheck="false"></textarea>
         </label>
+        <p class="form-hint" id="importSheetHint">Aceita a planilha de catálogo ou as abas de preços por canal da planilha The3dig, inclusive com linhas de título acima do cabeçalho.</p>
 
         <div class="import-actions">
           <label class="btn btn-ghost btn-sm" for="sheetFile">
@@ -562,7 +555,7 @@
 
         <div class="import-preview" id="sheetPreview" hidden></div>
 
-        <fieldset class="import-mode">
+        <fieldset class="import-mode" id="importModeFieldset">
           <legend>Como importar</legend>
           <label>
             <input type="radio" name="importMode" value="merge" checked>
@@ -579,7 +572,7 @@
         <div class="import-submit-row">
           <button type="button" class="btn btn-primary" id="importSheetBtn" disabled>
             <svg class="icon"><use href="#i-upload"/></svg>
-            Importar planilha
+            <span id="importSheetBtnLabel">Importar planilha</span>
           </button>
         </div>
       </section>
@@ -678,17 +671,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.18"></script>
-  <script src="assets/js/importer.js?v=2.0.18"></script>
-  <script src="assets/js/ui.js?v=2.0.18"></script>
-  <script src="assets/js/auth.js?v=2.0.18"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.18"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.18"></script>
-  <script src="assets/js/app.js?v=2.0.18"></script>
+  <script src="assets/js/store.js?v=2.0.19"></script>
+  <script src="assets/js/importer.js?v=2.0.19"></script>
+  <script src="assets/js/ui.js?v=2.0.19"></script>
+  <script src="assets/js/auth.js?v=2.0.19"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.19"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.19"></script>
+  <script src="assets/js/app.js?v=2.0.19"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.18', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.19', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>

@@ -1,5 +1,7 @@
 -- The3dig ERP — Supabase schema
 -- Execute no SQL Editor do projeto Supabase.
+-- Migração v2.0.19 (bancos já existentes):
+-- alter table public.products add column if not exists channel_prices jsonb not null default '{}'::jsonb;
 
 create table if not exists public.products (
   id text primary key,
@@ -12,6 +14,7 @@ create table if not exists public.products (
   competition_price numeric(12,2),
   competition_url text,
   channel text not null default 'mercadolivre',
+  channel_prices jsonb not null default '{}'::jsonb,
   demo boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -46,7 +49,7 @@ create table if not exists public.sync_meta (
   id text primary key,
   last_push timestamptz,
   last_pull timestamptz,
-  schema_version integer not null default 2
+  schema_version integer not null default 3
 );
 
 create or replace function public.set_updated_at()

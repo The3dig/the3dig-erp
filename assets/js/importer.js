@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const { utils, MARKETPLACES, DEFAULT_CHANNEL } = window.ERP;
+  const { utils, MARKETPLACES, SALES_CHANNELS, DEFAULT_CHANNEL } = window.ERP;
 
   const HEADER_SYNONYMS = {
     name: ['nome', 'produto', 'nome do produto', 'descricao', 'descricao do produto', 'titulo', 'item'],
@@ -294,8 +294,180 @@
     };
   }
 
+
+  const CHANNEL_HINTS = [
+    { id: 'whatsapp', re: /whats\s*app|instagram/i },
+    { id: 'mercadolivre', re: /mercado\s*livre|\bml\b/i },
+    { id: 'shopee', re: /shopee/i },
+    { id: 'tiktok', re: /tiktok/i },
+    { id: 'amazon', re: /amazon/i },
+    { id: 'magalu', re: /magalu|magazine\s*luiza/i },
+    { id: 'olx', re: /\bolx\b/i },
+    { id: 'facebook', re: /facebook/i }
+  ];
+
+  function detectSheetChannel(rows) {
+    const prefix = rows.slice(0, 20).map((row) => row.join(' ')).join('\n');
+    let best = null;
+    CHANNEL_HINTS.forEach((hint) => {
+      const match = prefix.match(hint.re);
+      if (!match) return;
+      const index = match.index == null ? 0 : match.index;
+      if (!best || index < best.index) best = { id: hint.id, index };
+    });
+    return best ? best.id : null;
+  }
+
+  function parseLooseNumber(value) {
+    const text = String(value == null ? '' : value).trim();
+    if (!text || /^[-–—]+$/.test(text)) return 0;
+    const parsed = parseMoney(text);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+
+  function findChannelHeader(rows) {
+    const limit = Math.min(rows.length, 25);
+    for (let index = 0; index < limit; index += 1) {
+      const normalized = rows[index].map(normalizeHeader);
+      const skuIndex = normalized.findIndex((cell) => cell === 'sku' || cell === 'codigo' || cell === 'cod');
+      const hasName = normalized.some((cell) => cell === 'produto' || cell === 'nome' || cell.includes('produto'));
+      if (skuIndex >= 0 && hasName) {
+        return { index, normalized, skuIndex };
+      }
+    }
+    return null;
+  }
+
+  function parseChannelPrices(text, selectedChannel) {
+    const clean = String(text == null ? '' : text).replace(/^\uFEFF/, '').trim();
+    if (!clean) {
+      throw new Error('Cole os dados da planilha ou escolha um arquivo CSV.');
+    }
+
+    const delimiter = detectDelimiter(clean);
+    const matrix = parseDelimited(clean, delimiter);
+    if (!matrix.length) {
+      throw new Error('Nenhuma linha foi encontrada nos dados colados.');
+    }
+
+    const header = findChannelHeader(matrix);
+    if (!header) {
+      throw new Error('Não encontrei a linha de cabeçalho com SKU e Produto. Use uma aba de preços por canal da planilha.');
+    }
+
+    const validSelection = SALES_CHANNELS.some((channel) => channel.id === selectedChannel);
+    const channelId = validSelection ? selectedChannel : detectSheetChannel(matrix.slice(0, header.index + 1));
+    if (!channelId) {
+      throw new Error('Não consegui identificar o canal desta planilha. Selecione o canal correspondente acima e analise novamente.');
+    }
+    const channel = SALES_CHANNELS.find((item) => item.id === channelId);
+
+    const headers = header.normalized;
+    const findCol = (predicate) => headers.findIndex((cell) => cell && predicate(cell));
+    const nameIdx = findCol((cell) => cell === 'produto' || cell === 'nome' || cell === 'nome do produto');
+    const costIdx = findCol((cell) => cell.includes('custo'));
+    let priceIdx = findCol((cell) => cell.includes('venda') && !cell.includes('sugerido') && !cell.includes('queima'));
+    if (priceIdx < 0 && channelId === 'whatsapp') {
+      priceIdx = findCol((cell) => cell.includes('whatsapp'));
+    }
+    if (priceIdx < 0) {
+      priceIdx = findCol((cell) => cell.includes('preco') && !cell.includes('sugerido') && !cell.includes('queima'));
+    }
+    const totalFeesIdx = findCol((cell) => cell.includes('total') && cell.includes('taxa'));
+    const commissionIdx = findCol((cell) => cell.includes('comiss'));
+    const tariffIdx = findCol((cell) => cell.includes('tarifa'));
+    const singleFeeIdx = findCol((cell) => (
+      cell.includes('taxa') &&
+      !cell.includes('total') &&
+      !cell.includes('tarifa') &&
+      !cell.includes('comiss') &&
+      !cell.includes('sugerido')
+    ));
+
+    if (priceIdx < 0) {
+      throw new Error('Não encontrei a coluna de preço de venda do canal nesta planilha.');
+    }
+
+    const items = [];
+    const skipped = [];
+    const warnings = [];
+    const seen = new Set();
+
+    matrix.slice(header.index + 1).forEach((row, rowOffset) => {
+      const line = header.index + rowOffset + 2;
+      if (!row.some((cell) => String(cell).trim() !== '')) return;
+      const get = (index) => (index == null || index < 0 ? '' : row[index]);
+      const sku = String(get(header.skuIndex) == null ? '' : get(header.skuIndex)).trim().slice(0, 40).toUpperCase();
+      if (!sku) {
+        skipped.push({ line, reason: 'Linha sem SKU.' });
+        return;
+      }
+      if (seen.has(sku)) {
+        skipped.push({ line, reason: `SKU duplicado na planilha (${sku}).` });
+        return;
+      }
+      seen.add(sku);
+
+      const price = parseMoney(get(priceIdx));
+      if (!Number.isFinite(price) || price <= 0) {
+        skipped.push({ line, reason: `SKU ${sku}: preço de venda inválido.` });
+        return;
+      }
+
+      let fees = null;
+      const totalRaw = get(totalFeesIdx);
+      if (totalFeesIdx >= 0 && String(totalRaw).trim() !== '') {
+        fees = parseLooseNumber(totalRaw);
+      }
+      if (fees == null) {
+        const hasBreakdown = commissionIdx >= 0 || tariffIdx >= 0;
+        if (hasBreakdown) {
+          fees = (parseLooseNumber(get(commissionIdx)) || 0) + (parseLooseNumber(get(tariffIdx)) || 0);
+        } else if (singleFeeIdx >= 0) {
+          fees = parseLooseNumber(get(singleFeeIdx));
+        } else {
+          fees = 0;
+        }
+      }
+      if (fees == null) {
+        warnings.push(`Linha ${line} (${sku}): taxas inválidas, usando R$ 0,00.`);
+        fees = 0;
+      }
+
+      const costRaw = get(costIdx);
+      const costParsed = parseMoney(costRaw);
+      const cost = String(costRaw).trim() && Number.isFinite(costParsed) && costParsed >= 0
+        ? costParsed
+        : null;
+
+      const name = String(get(nameIdx) == null ? '' : get(nameIdx)).trim().slice(0, 90);
+      items.push({
+        line,
+        sku,
+        name,
+        cost,
+        price: utils.round2(price),
+        fees: utils.round2(fees),
+        channelPrices: {
+          [channelId]: { price: utils.round2(price), fees: utils.round2(fees) }
+        }
+      });
+    });
+
+    return {
+      items,
+      channel: channelId,
+      channelName: channel ? channel.name : channelId,
+      channelDetected: !validSelection,
+      skipped,
+      warnings,
+      delimiter: delimiter === '\t' ? 'Tabulação' : delimiter === ';' ? 'Ponto e vírgula' : 'Vírgula'
+    };
+  }
+
   window.ERP.Importer = {
     parse,
+    parseChannelPrices,
     parseDelimited,
     detectDelimiter,
     parseMoney,

@@ -6,10 +6,8 @@
   'use strict';
 
   const STORAGE_KEY = 'the3dig.erp.v1';
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = 3;
   const BACKUP_APP = 'The3dig ERP';
-  const MIN_MARGIN_PCT = 20;
-  const COMPETITION_UNDERCUT = 0.1;
   const DEFAULT_CHANNEL = 'mercadolivre';
 
   const MARKETPLACES = [
@@ -66,6 +64,75 @@
       fg: '#FFFFFF',
       logo: 'assets/icons/markets/tiktok.png',
       description: 'Social commerce'
+    }
+  ];
+
+  // Canais que recebem preço por SKU (abas da planilha / banco de dados).
+  // MARKETPLACES continua controlando apenas as integrações oficiais via API.
+  const SALES_CHANNELS = [
+    {
+      id: 'whatsapp',
+      name: 'WhatsApp',
+      short: 'WA',
+      bg: '#25D366',
+      fg: '#FFFFFF',
+      logo: 'assets/icons/markets/whatsapp.svg'
+    },
+    {
+      id: 'mercadolivre',
+      name: 'Mercado Livre',
+      short: 'ML',
+      bg: '#FFE600',
+      fg: '#2D3277',
+      logo: 'assets/icons/markets/mercadolivre.png'
+    },
+    {
+      id: 'shopee',
+      name: 'Shopee',
+      short: 'S',
+      bg: '#EE4D2D',
+      fg: '#FFFFFF',
+      logo: 'assets/icons/markets/shopee.png'
+    },
+    {
+      id: 'tiktok',
+      name: 'TikTok Shop',
+      short: 'TT',
+      bg: '#0b1220',
+      fg: '#FFFFFF',
+      logo: 'assets/icons/markets/tiktok.png'
+    },
+    {
+      id: 'amazon',
+      name: 'Amazon',
+      short: 'A',
+      bg: '#232F3E',
+      fg: '#FF9900',
+      logo: 'assets/icons/markets/amazon.png'
+    },
+    {
+      id: 'magalu',
+      name: 'Magalu',
+      short: 'M',
+      bg: '#0086FF',
+      fg: '#FFFFFF',
+      logo: 'assets/icons/markets/magalu.png'
+    },
+    {
+      id: 'olx',
+      name: 'OLX',
+      short: 'OLX',
+      bg: '#6E0AD6',
+      fg: '#FFFFFF',
+      logo: 'assets/icons/markets/olx.svg'
+    },
+    {
+      id: 'facebook',
+      name: 'Facebook Marketplace',
+      short: 'FB',
+      bg: '#0866FF',
+      fg: '#FFFFFF',
+      logo: 'assets/icons/markets/facebook.svg'
     }
   ];
 
@@ -319,6 +386,7 @@
       competitionPrice,
       competitionUrl,
       channel,
+      channelPrices: normalizeChannelPrices(raw.channelPrices),
       demo: raw.demo === true,
       createdAt: validIso(raw.createdAt) || new Date().toISOString(),
       updatedAt: validIso(raw.updatedAt) || new Date().toISOString()
@@ -369,6 +437,47 @@
     };
   }
 
+  function normalizeChannelPrices(raw) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const out = {};
+    SALES_CHANNELS.forEach((channel) => {
+      const entry = src[channel.id];
+      if (!entry || typeof entry !== 'object') return;
+      const price = Number(entry.price);
+      if (!Number.isFinite(price) || price <= 0) return;
+      const feesNumber = Number(entry.fees);
+      const fees = Number.isFinite(feesNumber) && feesNumber >= 0 ? utils.round2(feesNumber) : 0;
+      out[channel.id] = { price: utils.round2(price), fees };
+    });
+    return out;
+  }
+
+  function channelEntriesFor(channelPrices, cost) {
+    const prices = normalizeChannelPrices(channelPrices);
+    const baseCost = Math.max(0, Number(cost) || 0);
+    return SALES_CHANNELS
+      .filter((channel) => prices[channel.id])
+      .map((channel) => {
+        const entry = prices[channel.id];
+        const profit = utils.round2(entry.price - baseCost - entry.fees);
+        const marginPct = entry.price > 0 ? utils.round2((profit / entry.price) * 100) : 0;
+        return {
+          id: channel.id,
+          name: channel.name,
+          short: channel.short,
+          bg: channel.bg,
+          fg: channel.fg,
+          logo: channel.logo,
+          price: entry.price,
+          fees: entry.fees,
+          cost: baseCost,
+          profit,
+          marginPct,
+          ok: profit >= 0
+        };
+      });
+  }
+
   function normalizeState(raw) {
     const products = [];
     const seenSkus = new Set();
@@ -402,8 +511,7 @@
   }
 
   /* ---------------------------------------------------------
-     Motor de precificação
-     Piso = (custo + tarifa fixa) / (1 - comissão - margem mínima)
+     Precificação por canal (preços e taxas vindos da planilha)
      --------------------------------------------------------- */
 
   function feeConfig(channelId) {
@@ -415,138 +523,28 @@
     };
   }
 
-  function floorPriceFor(cost, channelId) {
-    const fees = feeConfig(channelId);
-    const base = Math.max(0, Number(cost) || 0);
-    const denominator = 1 - (fees.commissionPct / 100) - (MIN_MARGIN_PCT / 100);
-    if (denominator <= 0.000001) {
-      return { ...fees, possible: false, floor: null };
-    }
-    const raw = (base + fees.fixedFee) / denominator;
-    // Arredonda para cima para nunca cair abaixo da margem mínima.
-    const floor = Math.ceil((raw * 100) - 1e-7) / 100;
-    return { ...fees, possible: true, floor: utils.round2(floor) };
-  }
-
   function priceMargin(price, cost, channelId) {
     const fees = feeConfig(channelId);
     const sale = Math.max(0, Number(price) || 0);
     const base = Math.max(0, Number(cost) || 0);
     const commission = utils.round2(sale * (fees.commissionPct / 100));
-    const net = utils.round2(sale - base - commission - fees.fixedFee);
-    const marginPct = sale > 0 ? utils.round2((net / sale) * 100) : 0;
+    const totalFees = utils.round2(commission + fees.fixedFee);
+    const profit = utils.round2(sale - base - totalFees);
     return {
       ...fees,
       price: sale,
       cost: base,
       commission,
-      totalFees: utils.round2(commission + fees.fixedFee),
-      net,
-      marginPct,
-      marginOk: marginPct >= (MIN_MARGIN_PCT - 0.01)
+      totalFees,
+      profit,
+      net: profit,
+      marginPct: sale > 0 ? utils.round2((profit / sale) * 100) : 0
     };
   }
 
-  function buildAnchor(por) {
-    const price = utils.round2(por);
-    if (!(price > 0)) return null;
-    const target = price / (1 - (MIN_MARGIN_PCT / 100));
-    // Menor preço "cheio" terminado em ,90 que ainda garanta 20% de desconto.
-    let fullPrice = Math.ceil((target - 0.9) - 1e-7) + 0.9;
-    fullPrice = utils.round2(fullPrice);
-    if (fullPrice <= price) fullPrice = utils.round2(price + 0.1);
-    const discount = utils.round2(fullPrice - price);
-    return {
-      por: price,
-      fullPrice,
-      discount,
-      discountPct: fullPrice > 0 ? utils.round2((discount / fullPrice) * 100) : 0
-    };
-  }
-
-  function competitiveSuggestion(product, channelId) {
+  function productChannelEntries(product) {
     const src = product || {};
-    const floorInfo = floorPriceFor(src.cost, channelId);
-    const competition = Number(src.competitionPrice);
-    if (!(competition > 0)) {
-      return { available: false, price: null, reason: 'no-competition', floorInfo };
-    }
-    if (!floorInfo.possible) {
-      return { available: false, price: null, reason: 'impossible-fees', floorInfo, competition };
-    }
-
-    let price = utils.round2(competition - COMPETITION_UNDERCUT);
-    if (price <= 0) price = 0.01;
-    let reason = 'competition';
-
-    if (price < floorInfo.floor) {
-      price = floorInfo.floor;
-      reason = competition <= floorInfo.floor ? 'competition-below-floor' : 'floor';
-    }
-
-    return {
-      available: true,
-      price,
-      reason,
-      competition: utils.round2(competition),
-      belowFloor: competition + 0.005 < floorInfo.floor,
-      floorInfo
-    };
-  }
-
-  function pricingForProduct(product, channelId) {
-    const src = product || {};
-    const channel = MARKETPLACES.some((market) => market.id === channelId)
-      ? channelId
-      : (MARKETPLACES.some((market) => market.id === src.channel) ? src.channel : DEFAULT_CHANNEL);
-    const floorInfo = floorPriceFor(src.cost, channel);
-    const current = priceMargin(src.price, src.cost, channel);
-    const suggestion = competitiveSuggestion(src, channel);
-    const suggestedMargin = suggestion.available ? priceMargin(suggestion.price, src.cost, channel) : null;
-    const anchor = suggestion.available ? buildAnchor(suggestion.price) : null;
-
-    const channels = MARKETPLACES.map((market) => {
-      const info = floorPriceFor(src.cost, market.id);
-      return {
-        id: market.id,
-        name: market.name,
-        short: market.short,
-        floor: info.floor,
-        possible: info.possible,
-        commissionPct: info.commissionPct,
-        fixedFee: info.fixedFee,
-        below: info.possible && Number(src.price) > 0 && Number(src.price) + 0.005 < info.floor
-      };
-    });
-
-    const worst = channels.reduce((acc, item) => {
-      if (!item.possible) return acc;
-      if (!acc || item.floor > acc.floor) return item;
-      return acc;
-    }, null);
-
-    return {
-      channel,
-      channelName: (MARKETPLACES.find((market) => market.id === channel) || {}).name || 'Canal',
-      floorInfo,
-      floor: floorInfo.floor,
-      floorPossible: floorInfo.possible,
-      current,
-      suggestion,
-      suggestedMargin,
-      anchor,
-      channels,
-      worstFloor: worst ? worst.floor : null,
-      belowFloor: floorInfo.possible && Number(src.price) > 0 && Number(src.price) + 0.005 < floorInfo.floor
-    };
-  }
-
-  function recommendedPriceFor(product, channelId) {
-    const suggestion = competitiveSuggestion(product, channelId);
-    if (suggestion.available && suggestion.price != null) return suggestion.price;
-    const floorInfo = floorPriceFor(product.cost, channelId);
-    if (floorInfo.possible) return floorInfo.floor;
-    return Math.max(0, Number(product.price) || 0);
+    return channelEntriesFor(src.channelPrices, src.cost);
   }
 
   /* ---------------------------------------------------------
@@ -757,25 +755,19 @@
   }
 
   function catalogIssues() {
-    if (!state) return { missingCost: [], belowFloor: [], zeroStock: [], total: 0 };
+    if (!state) return { missingCost: [], zeroStock: [], total: 0 };
     const missingCost = state.products.filter((product) => !(Number(product.cost) > 0));
-    const belowFloor = state.products.filter((product) => pricingForProduct(product).belowFloor);
     const zeroStock = state.products.filter((product) => Number(product.stock) === 0);
     return {
       missingCost,
-      belowFloor,
       zeroStock,
-      total: new Set([
-        ...missingCost.map((product) => product.id),
-        ...belowFloor.map((product) => product.id),
-        ...zeroStock.map((product) => product.id)
-      ]).size
+      total: missingCost.length
     };
   }
 
   function channelDashboard(channelId) {
     if (!state) {
-      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, products: 0, units: 0, low: 0, missingCost: 0, belowFloor: 0, attention: 0, status: marketplaceStatus(channelId) };
+      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, products: 0, units: 0, low: 0, missingCost: 0, attention: 0, status: marketplaceStatus(channelId) };
     }
 
     const sales = todaySales().filter((sale) => {
@@ -795,10 +787,9 @@
       Number(product.minStock) > 0 && product.stock <= product.minStock
     ));
     const missingCost = products.filter((product) => !(Number(product.cost) > 0));
-    const belowFloor = products.filter((product) => pricingForProduct(product).belowFloor);
     const units = products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
     const status = marketplaceStatus(channelId);
-    const attention = low.length + missingCost.length + belowFloor.length
+    const attention = low.length + missingCost.length
       + (status.key !== 'connected' && products.length ? 1 : 0);
 
     return {
@@ -811,7 +802,6 @@
       units,
       low: low.length,
       missingCost: missingCost.length,
-      belowFloor: belowFloor.length,
       attention,
       status
     };
@@ -840,23 +830,7 @@
       ? product.channel
       : DEFAULT_CHANNEL;
     const channel = MARKETPLACES.find((market) => market.id === channelId);
-    const floorInfo = floorPriceFor(product.cost, channelId);
     const margin = priceMargin(product.price, product.cost, channelId);
-
-    // Regra de ouro: nenhuma venda abaixo do piso de 20% de margem líquida.
-    if (!floorInfo.possible || margin.net < (product.price * MIN_MARGIN_PCT / 100) - 0.005) {
-      return {
-        ok: false,
-        blocked: true,
-        error: `${product.name} está com preço abaixo do piso de 20% no ${channel.name}.`,
-        product: { ...product },
-        channelId,
-        channelName: channel.name,
-        floor: floorInfo.floor,
-        price: product.price,
-        margin
-      };
-    }
 
     const qty = product.stock >= 12 && Math.random() < 0.3 ? 2 : 1;
     product.stock = Math.max(0, product.stock - qty);
@@ -1002,6 +976,13 @@
       }
 
       const now = new Date().toISOString();
+      const resolvedChannel = data.channel == null && existing ? existing.channel : channel;
+      const resolvedCompetitionPrice = data.competitionPrice === undefined && existing
+        ? existing.competitionPrice
+        : (competitionPrice == null ? null : utils.round2(competitionPrice));
+      const resolvedCompetitionUrl = data.competitionUrl === undefined && existing
+        ? existing.competitionUrl
+        : competitionUrl;
 
       if (existing) {
         Object.assign(existing, {
@@ -1011,27 +992,17 @@
           cost: utils.round2(cost),
           stock: Math.floor(stock),
           minStock: Math.floor(minStock),
-          competitionPrice: competitionPrice == null ? null : utils.round2(competitionPrice),
-          competitionUrl,
-          channel,
+          competitionPrice: resolvedCompetitionPrice,
+          competitionUrl: resolvedCompetitionUrl,
+          channel: resolvedChannel,
           demo: false,
           updatedAt: now
         });
         persist();
-        const pricing = pricingForProduct(existing);
         return {
           ok: true,
           product: existing,
-          created: false,
-          pricing,
-          warning: pricing.belowFloor
-            ? {
-                code: 'below-floor',
-                floor: pricing.floor,
-                channel: pricing.channelName,
-                marginPct: pricing.current.marginPct
-              }
-            : null
+          created: false
         };
       }
 
@@ -1046,6 +1017,7 @@
         competitionPrice: competitionPrice == null ? null : utils.round2(competitionPrice),
         competitionUrl,
         channel,
+        channelPrices: {},
         demo: false,
         createdAt: now,
         updatedAt: now
@@ -1053,20 +1025,10 @@
 
       state.products.unshift(product);
       persist();
-      const pricing = pricingForProduct(product);
       return {
         ok: true,
         product,
-        created: true,
-        pricing,
-        warning: pricing.belowFloor
-          ? {
-              code: 'below-floor',
-              floor: pricing.floor,
-              channel: pricing.channelName,
-              marginPct: pricing.current.marginPct
-            }
-          : null
+        created: true
       };
     },
 
@@ -1124,10 +1086,9 @@
         const rawPrice = src.price;
         let price = (rawPrice === null || rawPrice === undefined || rawPrice === '') ? NaN : Number(rawPrice);
         if (!Number.isFinite(price) || price <= 0) {
-          price = recommendedPriceFor(
-            { cost, competitionPrice: src.competitionPrice, channel: src.channel },
-            src.channel
-          );
+          const importedPrices = normalizeChannelPrices(src.channelPrices);
+          const firstChannelId = Object.keys(importedPrices)[0];
+          price = firstChannelId ? importedPrices[firstChannelId].price : 0;
         }
 
         const product = normalizeProduct({
@@ -1140,6 +1101,7 @@
           competitionPrice: src.competitionPrice,
           competitionUrl: src.competitionUrl,
           channel: src.channel,
+          channelPrices: src.channelPrices,
           demo: false
         });
 
@@ -1189,6 +1151,10 @@
             competitionPrice: product.competitionPrice,
             competitionUrl: product.competitionUrl,
             channel: product.channel,
+            channelPrices: normalizeChannelPrices({
+              ...(existing.channelPrices || {}),
+              ...(product.channelPrices || {})
+            }),
             demo: false,
             updatedAt: new Date().toISOString()
           });
@@ -1202,6 +1168,91 @@
 
       persist();
       return { ok: true, mode, added, updated, errors };
+    },
+
+    importChannelPrices(items, options) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const channelId = options && SALES_CHANNELS.some((channel) => channel.id === options.channel)
+        ? options.channel
+        : null;
+      if (!channelId) {
+        return { ok: false, error: 'Selecione o canal correspondente à planilha.' };
+      }
+      const channel = SALES_CHANNELS.find((item) => item.id === channelId);
+      const list = Array.isArray(items) ? items : [];
+      const errors = [];
+      let updated = 0;
+      let added = 0;
+      const now = new Date().toISOString();
+
+      list.forEach((item, index) => {
+        const src = item && typeof item === 'object' ? item : {};
+        const sku = String(src.sku == null ? '' : src.sku).trim().slice(0, 40);
+        if (!sku) {
+          errors.push({ line: src.line || index + 2, reason: 'SKU vazio.' });
+          return;
+        }
+        const rawPrices = src.channelPrices && typeof src.channelPrices === 'object'
+          ? src.channelPrices
+          : { [channelId]: { price: src.price, fees: src.fees } };
+        const priceMap = normalizeChannelPrices(rawPrices);
+        const entry = priceMap[channelId];
+        if (!entry) {
+          errors.push({ line: src.line || index + 2, reason: `SKU ${sku}: preço do canal inválido.` });
+          return;
+        }
+        const costNumber = Number(src.cost);
+        const cost = Number.isFinite(costNumber) && costNumber >= 0 ? utils.round2(costNumber) : null;
+        const existing = state.products.find((product) => product.sku.toUpperCase() === sku.toUpperCase());
+
+        if (existing) {
+          existing.channelPrices = normalizeChannelPrices({
+            ...(existing.channelPrices || {}),
+            [channelId]: entry
+          });
+          if (cost != null) existing.cost = cost;
+          if (src.name && !existing.name) existing.name = String(src.name).trim().slice(0, 90);
+          if (!(Number(existing.price) > 0)) existing.price = entry.price;
+          existing.updatedAt = now;
+          updated += 1;
+          return;
+        }
+
+        const name = String(src.name == null ? '' : src.name).trim().slice(0, 90);
+        if (!name) {
+          errors.push({ line: src.line || index + 2, reason: `SKU ${sku} não existe no catálogo e veio sem nome.` });
+          return;
+        }
+        const product = normalizeProduct({
+          sku,
+          name,
+          price: entry.price,
+          cost: cost == null ? 0 : cost,
+          stock: 0,
+          minStock: 0,
+          channel: MARKETPLACES.some((market) => market.id === channelId) ? channelId : DEFAULT_CHANNEL,
+          channelPrices: { [channelId]: entry },
+          demo: false
+        });
+        if (!product) {
+          errors.push({ line: src.line || index + 2, reason: `SKU ${sku}: dados inválidos.` });
+          return;
+        }
+        state.products.push(product);
+        added += 1;
+      });
+
+      if (updated || added) persist();
+      return {
+        ok: updated + added > 0,
+        mode: 'channel',
+        channel: channelId,
+        channelName: channel ? channel.name : channelId,
+        updated,
+        added,
+        errors,
+        error: updated + added > 0 ? '' : 'Nenhum preço de canal válido foi encontrado na planilha.'
+      };
     },
 
     hasDemoData() {
@@ -1232,15 +1283,15 @@
       return { products: demoProducts.length, sales: beforeSales - state.sales.length };
     },
 
-    pricingForProduct,
+    productChannelEntries,
 
-    floorPriceFor,
+    channelPricesFor(product) {
+      return normalizeChannelPrices(product && product.channelPrices);
+    },
+
+    channelEntriesFor,
 
     priceMargin,
-
-    buildAnchor,
-
-    recommendedPriceFor,
 
     setSound(enabled) {
       state.settings.sound = Boolean(enabled);
@@ -1397,10 +1448,9 @@
   window.ERP = {
     Store,
     MARKETPLACES,
+    SALES_CHANNELS,
     utils,
     STORAGE_KEY,
-    MIN_MARGIN_PCT,
-    COMPETITION_UNDERCUT,
     DEFAULT_CHANNEL,
     DEFAULT_FEES
   };

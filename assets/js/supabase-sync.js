@@ -48,6 +48,7 @@
       competition_price: product.competitionPrice == null ? null : Number(product.competitionPrice),
       competition_url: product.competitionUrl || '',
       channel: product.channel || 'mercadolivre',
+      channel_prices: window.ERP.Store.channelPricesFor ? window.ERP.Store.channelPricesFor(product) : (product.channelPrices || {}),
       demo: product.demo === true,
       created_at: product.createdAt || new Date().toISOString(),
       updated_at: product.updatedAt || new Date().toISOString()
@@ -82,6 +83,7 @@
       competitionPrice: row.competition_price == null ? null : Number(row.competition_price),
       competitionUrl: row.competition_url || '',
       channel: row.channel || 'mercadolivre',
+      channelPrices: row.channel_prices && typeof row.channel_prices === 'object' ? row.channel_prices : {},
       demo: row.demo === true,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -139,7 +141,7 @@
     await request('sync_meta?on_conflict=id', {
       method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString(), last_pull: null, schema_version: 2 }])
+      body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString(), last_pull: null, schema_version: 3 }])
     });
     return { products, sales, marketplaces };
   }
