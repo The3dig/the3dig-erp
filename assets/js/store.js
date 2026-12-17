@@ -995,6 +995,9 @@
           competitionPrice: resolvedCompetitionPrice,
           competitionUrl: resolvedCompetitionUrl,
           channel: resolvedChannel,
+          channelPrices: data.channelPrices !== undefined
+            ? normalizeChannelPrices(data.channelPrices)
+            : (existing.channelPrices || {}),
           demo: false,
           updatedAt: now
         });
@@ -1017,7 +1020,7 @@
         competitionPrice: competitionPrice == null ? null : utils.round2(competitionPrice),
         competitionUrl,
         channel,
-        channelPrices: {},
+        channelPrices: data.channelPrices ? normalizeChannelPrices(data.channelPrices) : {},
         demo: false,
         createdAt: now,
         updatedAt: now

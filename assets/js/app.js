@@ -30,6 +30,7 @@
   let pendingSheetMeta = null;
   let pendingSheetKind = 'catalog';
   let dialogChannelPrices = {};
+  let dialogFocusChannel = null;
   let activeChannelFilter = null;
   let productSortKey = 'name';
   let productSortDir = 'asc';
@@ -415,6 +416,12 @@
         event.target.removeAttribute('aria-invalid');
         els.productFormError.textContent = '';
       }
+      const cpInput = event.target.closest ? event.target.closest('[data-cp-price], [data-cp-fees]') : null;
+      if (cpInput) {
+        syncChannelInputs();
+        updateChannelProfit(cpInput.dataset.cpPrice || cpInput.dataset.cpFees);
+        return;
+      }
       renderPricingPreview();
     });
 
@@ -591,6 +598,15 @@
     if (priceButton) {
       openProductDialog(priceButton.dataset.priceProduct, { tab: 'pricing' });
       return;
+    }
+
+    const chip = target.closest('.cp-chip');
+    if (chip && chip.dataset.channel) {
+      const row = target.closest('tr[data-product-id]');
+      if (row) {
+        openProductDialog(row.dataset.productId, { tab: 'pricing', channel: chip.dataset.channel });
+        return;
+      }
     }
 
     const sortButton = target.closest('[data-sort-key]');
@@ -1070,9 +1086,9 @@
   function channelChipHtml(entry) {
     const logoClass = entry.logo && /\.svg(\?|$)/i.test(entry.logo) ? ' is-svg' : '';
     const tone = entry.profit >= 0 ? 'ok' : 'bad';
-    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}%)`;
+    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}%) · clique para editar`;
     return `
-      <div class="cp-chip ${tone}" title="${utils.escapeHtml(title)}">
+      <div class="cp-chip ${tone}" data-channel="${entry.id}" title="${utils.escapeHtml(title)}">
         <div class="cp-top">
           <span class="cp-logo${logoClass}" aria-hidden="true">
             ${entry.logo ? `<img src="${entry.logo}" alt="">` : utils.escapeHtml(entry.short)}
@@ -1157,7 +1173,7 @@
         : '';
       const channelsHtml = entries.length
         ? `<div class="cp-grid">${entries.map(channelChipHtml).join('')}</div>`
-        : '<span class="cp-empty">Sem preços por canal — importe a aba da planilha.</span>';
+        : '<span class="cp-empty">Sem preços por canal — edite em Precificação.</span>';
 
       return `
         <tr data-product-id="${utils.escapeHtml(product.id)}">
@@ -1238,6 +1254,7 @@
     clearProductErrors();
     els.productId.value = '';
     dialogChannelPrices = {};
+    dialogFocusChannel = SALES_CHANNELS.some((channel) => channel.id === opts.channel) ? opts.channel : null;
 
     let product = null;
     if (productId) {
@@ -1266,7 +1283,12 @@
     els.productDialog.showModal();
     window.setTimeout(() => {
       if (opts.tab === 'pricing') {
-        els.productPrice.focus();
+        const selector = dialogFocusChannel ? `[data-cp-price="${dialogFocusChannel}"]` : '[data-cp-price]';
+        const channelInput = els.pricingPreview ? els.pricingPreview.querySelector(selector) : null;
+        if (channelInput) {
+          channelInput.focus();
+          channelInput.select();
+        }
       } else {
         els.productSku.focus();
         if (!product) els.productSku.select();
@@ -1303,37 +1325,106 @@
     `;
   }
 
-  function renderPricingPreview() {
-    if (!els.pricingPreview) return;
+  function dialogCost() {
     const costRaw = els.productCost ? utils.parseMoney(els.productCost.value) : NaN;
     const existing = els.productId.value
       ? Store.state.products.find((item) => item.id === els.productId.value)
       : null;
-    const cost = Number.isFinite(costRaw) ? Math.max(0, costRaw) : (existing ? Number(existing.cost) || 0 : 0);
-    const entries = Store.channelEntriesFor(dialogChannelPrices, cost);
+    return Number.isFinite(costRaw) ? Math.max(0, costRaw) : (existing ? Number(existing.cost) || 0 : 0);
+  }
 
-    if (!entries.length) {
-      els.pricingPreview.innerHTML = `
-        <div class="pricing-preview-head">
-          <div>
-            <p class="pricing-preview-title">Preços por canal</p>
-            <p class="pricing-preview-sub">Nenhum preço por canal cadastrado para este SKU.</p>
-          </div>
-        </div>
-        <p class="anchor-empty">Importe a aba do canal em Importar planilha → Preços por canal para preencher venda, taxas e lucro automaticamente.</p>
-      `;
-      return;
+  function channelProfitInfo(price, fees, cost) {
+    if (!(Number(price) > 0)) {
+      return { zero: true, bad: false, text: 'Zerado — não vende aqui' };
     }
+    const profit = utils.round2(Number(price) - Number(cost || 0) - Number(fees || 0));
+    const pct = utils.round2((profit / Number(price)) * 100);
+    return {
+      zero: false,
+      bad: profit < 0,
+      text: `Lucro ${utils.formatMoney(profit)} · ${formatPct(pct)}%`
+    };
+  }
+
+  function updateChannelProfit(channelId) {
+    if (!els.pricingPreview || !channelId) return;
+    const card = els.pricingPreview.querySelector(`[data-cp-card="${channelId}"]`);
+    if (!card) return;
+    const entry = dialogChannelPrices[channelId] || { price: 0, fees: 0 };
+    const info = channelProfitInfo(entry.price, entry.fees, dialogCost());
+    const profitEl = card.querySelector('[data-cp-profit]');
+    if (profitEl) {
+      profitEl.textContent = info.text;
+      profitEl.classList.toggle('is-muted', info.zero);
+      profitEl.classList.toggle('bad', info.bad);
+    }
+    const stateEl = card.querySelector('[data-cp-state]');
+    if (stateEl) stateEl.textContent = info.zero ? 'Zerado' : 'Ativo';
+    card.classList.toggle('is-zero', info.zero);
+  }
+
+  function syncChannelInputs() {
+    if (!els.pricingPreview) return;
+    els.pricingPreview.querySelectorAll('[data-cp-card]').forEach((card) => {
+      const id = card.dataset.cpCard;
+      const priceInput = card.querySelector('[data-cp-price]');
+      const feesInput = card.querySelector('[data-cp-fees]');
+      const price = priceInput ? utils.parseMoney(priceInput.value) : NaN;
+      const fees = feesInput ? utils.parseMoney(feesInput.value) : NaN;
+      dialogChannelPrices[id] = {
+        price: Number.isFinite(price) && price > 0 ? utils.round2(price) : 0,
+        fees: Number.isFinite(fees) && fees >= 0 ? utils.round2(fees) : 0
+      };
+    });
+  }
+
+  function renderPricingPreview() {
+    if (!els.pricingPreview) return;
+    const cost = dialogCost();
+    const prices = dialogChannelPrices && typeof dialogChannelPrices === 'object' ? dialogChannelPrices : {};
+    let activeCount = 0;
+
+    const cards = SALES_CHANNELS.map((channel) => {
+      const entry = prices[channel.id] || { price: 0, fees: 0 };
+      const price = Number(entry.price) > 0 ? Number(entry.price) : 0;
+      const fees = Number(entry.fees) >= 0 ? Number(entry.fees) : 0;
+      if (price > 0) activeCount += 1;
+      const info = channelProfitInfo(price, fees, cost);
+      const priceValue = price > 0 ? price.toFixed(2).replace('.', ',') : '';
+      const feesValue = fees.toFixed(2).replace('.', ',');
+      const logoClass = channel.logo && /\.svg(\?|$)/i.test(channel.logo) ? ' is-svg' : '';
+      const focus = dialogFocusChannel === channel.id;
+      return `
+        <div class="cp-edit ${info.zero ? 'is-zero' : ''} ${focus ? 'is-focus' : ''}" data-cp-card="${channel.id}">
+          <div class="cp-edit-head">
+            <span class="cp-logo${logoClass}" aria-hidden="true">${channel.logo ? `<img src="${channel.logo}" alt="">` : utils.escapeHtml(channel.short)}</span>
+            <span class="cp-name">${utils.escapeHtml(channel.name)}</span>
+            <span class="cp-state" data-cp-state>${info.zero ? 'Zerado' : 'Ativo'}</span>
+          </div>
+          <div class="cp-fields">
+            <label class="cp-field">
+              <span>Venda</span>
+              <input type="text" inputmode="decimal" data-cp-price="${channel.id}" value="${priceValue}" placeholder="0,00" autocomplete="off" aria-label="Preço de venda no ${utils.escapeHtml(channel.name)}">
+            </label>
+            <label class="cp-field">
+              <span>Taxas</span>
+              <input type="text" inputmode="decimal" data-cp-fees="${channel.id}" value="${feesValue}" placeholder="0,00" autocomplete="off" aria-label="Taxas no ${utils.escapeHtml(channel.name)}">
+            </label>
+          </div>
+          <span class="cp-profit${info.zero ? ' is-muted' : ''}${info.bad ? ' bad' : ''}" data-cp-profit="${channel.id}">${utils.escapeHtml(info.text)}</span>
+        </div>
+      `;
+    }).join('');
 
     els.pricingPreview.innerHTML = `
       <div class="pricing-preview-head">
         <div>
           <p class="pricing-preview-title">Preços por canal</p>
-          <p class="pricing-preview-sub">Custo no cálculo: ${utils.formatMoney(cost)} · lucro = venda − custo − taxas</p>
+          <p class="pricing-preview-sub">Custo no cálculo: ${utils.formatMoney(cost)} · edite venda e taxas — o lucro é calculado na hora</p>
         </div>
-        <span class="count-pill soft">${plural(entries.length, 'canal', 'canais')}</span>
+        <span class="count-pill soft">${plural(activeCount, 'ativo', 'ativos')}</span>
       </div>
-      <div class="cp-grid cp-grid-modal">${entries.map(channelChipHtml).join('')}</div>
+      <div class="cp-grid cp-edit-grid">${cards}</div>
     `;
   }
 
@@ -1345,6 +1436,8 @@
     const minStockText = els.productMinStock.value.trim();
     const costText = els.productCost.value.trim();
 
+    syncChannelInputs();
+
     const result = Store.saveProduct({
       id: els.productId.value,
       sku: els.productSku.value,
@@ -1352,7 +1445,8 @@
       cost: costText === '' ? 0 : utils.parseMoney(costText),
       price: utils.parseMoney(els.productPrice.value),
       stock: utils.hasDigits(stockText) ? Number(stockText) : NaN,
-      minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN)
+      minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN),
+      channelPrices: dialogChannelPrices
     });
 
     if (!result.ok) {

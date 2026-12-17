@@ -2756,3 +2756,102 @@ body.auth-pending .app { display: none; }
   .table-card .cp-fee { font-size: 11px; }
   .table-card .cp-profit { font-size: 11.5px; }
 }
+
+/* =========================================================
+   Precificação editável por canal (v2.0.24)
+   ========================================================= */
+
+.cp-chip { cursor: pointer; }
+.cp-chip:hover { border-color: #c7d2fe; }
+
+.cp-edit-grid { grid-template-columns: repeat(auto-fill, minmax(198px, 1fr)); gap: 8px; }
+
+.cp-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.cp-edit.is-zero {
+  border-style: dashed;
+  background: #f8fafc;
+}
+
+.cp-edit.is-focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, .16);
+}
+
+.cp-edit-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cp-name {
+  margin-right: auto;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-state {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.cp-edit.is-zero .cp-state { background: #eef2f7; color: var(--muted); }
+
+.cp-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.cp-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+.cp-field > span {
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.cp-field input {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-field input:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, .13);
+}
+
+.cp-edit .cp-profit.is-muted { color: var(--muted); }
+.cp-edit .cp-profit.bad { color: var(--red); }
