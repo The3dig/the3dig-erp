@@ -2988,3 +2988,30 @@ body.auth-pending .app { display: none; }
   .cash-stat strong { font-size: 15px; }
   .cash-body { padding: 12px 14px 14px; }
 }
+
+/* =========================================================
+   Painel compacto — caber o Caixa sem rolar (v2.0.28)
+   ========================================================= */
+
+.content { padding-top: 18px; }
+
+.view[data-view="dashboard"] .page-head { margin-bottom: 10px; }
+.view[data-view="dashboard"] .page-head h1 { font-size: 22px; }
+.view[data-view="dashboard"] .kpi-grid { margin-bottom: 12px; }
+.view[data-view="dashboard"] .kpi { padding: 12px 16px 11px; }
+.view[data-view="dashboard"] .kpi-value { font-size: 22px; }
+.view[data-view="dashboard"] .channel-dashboard { margin-bottom: 10px; }
+.view[data-view="dashboard"] .channel-dashboard-head { margin-bottom: 7px; }
+.view[data-view="dashboard"] .channel-dashboard-card-head { padding: 9px 12px; }
+.view[data-view="dashboard"] .marketplace-logo.lg { width: 38px; height: 38px; }
+.view[data-view="dashboard"] .channel-dashboard-metrics { padding: 7px 12px 5px; }
+.view[data-view="dashboard"] .channel-dashboard-metrics strong { font-size: 14px; }
+.view[data-view="dashboard"] .channel-dashboard-issue { margin-bottom: 8px; padding: 6px 9px; }
+.view[data-view="dashboard"] .channel-dashboard-actions { padding-bottom: 9px; }
+.view[data-view="dashboard"] .channel-dashboard-actions .btn { height: 30px; }
+.view[data-view="dashboard"] .cash-card { margin-bottom: 12px; }
+.view[data-view="dashboard"] .cash-body { padding: 10px 18px 12px; gap: 10px; }
+.view[data-view="dashboard"] .cash-stat { padding: 8px 12px; }
+.view[data-view="dashboard"] .cash-stat strong { font-size: 17px; }
+.view[data-view="dashboard"] .cash-row { padding: 6px 2px; }
+.view[data-view="dashboard"] .dash-grid { gap: 14px; }
