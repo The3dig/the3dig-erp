@@ -105,6 +105,8 @@
       category: entry.category || 'Outros',
       entry_date: entry.entryDate || null,
       note: entry.note || '',
+      receipt_url: entry.receiptUrl || null,
+      receipt_name: entry.receiptName || null,
       created_at: entry.createdAt || new Date().toISOString(),
       updated_at: entry.updatedAt || new Date().toISOString()
     };
@@ -137,10 +139,41 @@
       category: row.category || 'Outros',
       entryDate: row.entry_date,
       note: row.note || '',
+      receiptUrl: row.receipt_url || '',
+      receiptName: row.receipt_name || '',
       createdAt: row.created_at,
       updatedAt: row.updated_at
     }));
     return window.ERP.Store.replaceCashEntries(entries);
+  }
+
+  async function uploadCashReceipt(file, entryId) {
+    const cfg = config();
+    if (!cfg) throw new Error('Supabase não configurado neste navegador.');
+    const safeName = String((file && file.name) || 'anexo')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .slice(0, 80) || 'anexo';
+    const rawPath = `cash/${entryId || 'novo'}/${Date.now()}-${safeName}`;
+    const encodedPath = rawPath.split('/').map(encodeURIComponent).join('/');
+    const response = await fetch(`${cfg.url}/storage/v1/object/cash-receipts/${encodedPath}`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        'Content-Type': (file && file.type) || 'application/octet-stream',
+        'x-upsert': 'true'
+      },
+      body: file
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Falha no envio do anexo (${response.status}): ${text || response.statusText}`);
+    }
+    return {
+      url: `${cfg.url}/storage/v1/object/public/cash-receipts/${encodedPath}`,
+      name: String((file && file.name) || safeName),
+      path: rawPath
+    };
   }
 
   async function pushSales() {
@@ -305,6 +338,7 @@
     pullProducts,
     pullCash,
     pushCash,
+    uploadCashReceipt,
     autoPull,
     autoPush,
     startRealtime

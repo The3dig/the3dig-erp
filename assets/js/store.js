@@ -510,6 +510,8 @@
       category: String(raw.category == null ? '' : raw.category).trim().slice(0, 40) || 'Outros',
       entryDate: dateText,
       note: String(raw.note == null ? '' : raw.note).trim().slice(0, 300),
+      receiptUrl: typeof raw.receiptUrl === 'string' ? raw.receiptUrl.trim().slice(0, 1000) : '',
+      receiptName: typeof raw.receiptName === 'string' ? raw.receiptName.trim().slice(0, 300) : '',
       createdAt: validIso(raw.createdAt) || new Date().toISOString(),
       updatedAt: validIso(raw.updatedAt) || new Date().toISOString()
     };
@@ -1363,6 +1365,8 @@
         ? data.entryDate
         : utils.dateKey(new Date());
       const note = String(data.note == null ? '' : data.note).trim().slice(0, 300);
+      const receiptUrl = data.receiptUrl === undefined ? null : String(data.receiptUrl || '').trim().slice(0, 1000);
+      const receiptName = data.receiptName === undefined ? null : String(data.receiptName || '').trim().slice(0, 300);
 
       if (!Number.isFinite(amount) || amount <= 0) {
         return { ok: false, error: 'Informe um valor maior que zero.' };
@@ -1382,6 +1386,8 @@
           category,
           entryDate,
           note,
+          receiptUrl: receiptUrl == null ? (existing.receiptUrl || '') : receiptUrl,
+          receiptName: receiptName == null ? (existing.receiptName || '') : receiptName,
           updatedAt: now
         });
         sortCashEntries(state.cashEntries);
@@ -1399,6 +1405,8 @@
         category,
         entryDate,
         note,
+        receiptUrl: receiptUrl || '',
+        receiptName: receiptName || '',
         createdAt: now,
         updatedAt: now
       };

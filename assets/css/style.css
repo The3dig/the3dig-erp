@@ -2989,3 +2989,14 @@ body.auth-pending .app { display: none; }
   .cash-body { padding: 12px 14px 14px; }
 }
 
+
+/* Anexo da nota no Caixa (v2.0.31) */
+a.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+#cashReceiptFile { padding-top: 7px; }
+#cashReceiptCurrent a { color: var(--brand); font-weight: 650; }

@@ -166,6 +166,8 @@
     els.cashNote = $('#cashNote');
     els.cashFormError = $('#cashFormError');
     els.cashBalanceHint = $('#cashBalanceHint');
+    els.cashReceiptFile = $('#cashReceiptFile');
+    els.cashReceiptCurrent = $('#cashReceiptCurrent');
 
     els.marketSummary = $('#marketSummary');
     els.marketGrid = $('#marketGrid');
@@ -889,6 +891,7 @@
         <span class="cash-amount ${isIn ? 'in' : 'out'}">${sign} ${utils.formatMoney(entry.amount)}</span>
         <div class="cash-actions">
           ${pending ? `<button type="button" class="icon-btn" data-cash-realize="${utils.escapeHtml(entry.id)}" title="${isIn ? 'Marcar como recebido' : 'Marcar como pago'}" aria-label="${isIn ? 'Marcar como recebido' : 'Marcar como pago'}"><svg class="icon"><use href="#i-check"/></svg></button>` : ''}
+          ${entry.receiptUrl ? `<a class="icon-btn" href="${utils.escapeHtml(entry.receiptUrl)}" target="_blank" rel="noopener" title="Abrir anexo${entry.receiptName ? `: ${utils.escapeHtml(entry.receiptName)}` : ''}" aria-label="Abrir anexo de ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-link"/></svg></a>` : ''}
           <button type="button" class="icon-btn" data-cash-edit="${utils.escapeHtml(entry.id)}" title="Editar lançamento" aria-label="Editar ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-pencil"/></svg></button>
           <button type="button" class="icon-btn danger" data-cash-delete="${utils.escapeHtml(entry.id)}" title="Excluir lançamento" aria-label="Excluir ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-trash"/></svg></button>
         </div>
@@ -2174,6 +2177,11 @@
     els.cashForm.reset();
     els.cashFormError.textContent = '';
     els.cashId.value = '';
+    if (els.cashReceiptFile) els.cashReceiptFile.value = '';
+    if (els.cashReceiptCurrent) {
+      els.cashReceiptCurrent.hidden = true;
+      els.cashReceiptCurrent.textContent = '';
+    }
 
     const entry = entryId
       ? Store.state.cashEntries.find((item) => item.id === entryId)
@@ -2189,6 +2197,10 @@
       els.cashCategory.value = entry.category || 'Outros';
       els.cashDate.value = entry.entryDate;
       els.cashNote.value = entry.note || '';
+      if (entry.receiptUrl && els.cashReceiptCurrent) {
+        els.cashReceiptCurrent.hidden = false;
+        els.cashReceiptCurrent.innerHTML = `Anexo atual: <a href="${utils.escapeHtml(entry.receiptUrl)}" target="_blank" rel="noopener">${utils.escapeHtml(entry.receiptName || 'abrir anexo')}</a> — escolher um arquivo novo acima substitui.`;
+      }
       els.cashDialogTitle.textContent = 'Editar lançamento';
     } else {
       els.cashDirection.value = 'in';
@@ -2206,7 +2218,7 @@
     window.setTimeout(() => els.cashAmount.focus(), 40);
   }
 
-  function handleCashSubmit(event) {
+  async function handleCashSubmit(event) {
     event.preventDefault();
     els.cashFormError.textContent = '';
 
@@ -2227,22 +2239,41 @@
       }
     }
 
-    const result = Store.saveCashEntry({
+    const payload = {
       id: els.cashId.value,
       direction: els.cashDirection.value,
       status: els.cashStatus.value,
-      amount: utils.parseMoney(els.cashAmount.value),
+      amount: amountValue,
       description: els.cashDescription.value,
       channel: els.cashChannel.value || null,
       category: els.cashCategory.value,
       entryDate: els.cashDate.value,
       note: els.cashNote.value
-    });
+    };
 
+    const result = Store.saveCashEntry(payload);
     if (!result.ok) {
       els.cashFormError.textContent = result.error || 'Verifique o lançamento e tente novamente.';
       els.cashAmount.focus();
       return;
+    }
+
+    let uploadError = '';
+    const receiptFile = els.cashReceiptFile && els.cashReceiptFile.files
+      ? els.cashReceiptFile.files[0]
+      : null;
+    if (receiptFile) {
+      try {
+        const uploaded = await window.ERP.SupabaseSync.uploadCashReceipt(receiptFile, result.entry.id);
+        Store.saveCashEntry({
+          ...payload,
+          id: result.entry.id,
+          receiptUrl: uploaded.url,
+          receiptName: uploaded.name
+        });
+      } catch (error) {
+        uploadError = error && error.message ? error.message : 'Não foi possível enviar o anexo.';
+      }
     }
 
     els.cashDialog.close();
@@ -2250,9 +2281,17 @@
     queueAutoSync();
 
     const entry = result.entry;
+    if (uploadError) {
+      Toast.warning(
+        'Lançamento salvo, anexo falhou',
+        `${entry.description} foi salvo, mas o arquivo não subiu (${uploadError}). Edite o lançamento e tente de novo.`
+      );
+      return;
+    }
+
     Toast.success(
       result.created ? 'Lançamento criado' : 'Lançamento atualizado',
-      `${entry.description} · ${utils.formatMoney(entry.amount)} · ${entry.status === 'previsto' ? 'previsto' : 'realizado'}`
+      `${entry.description} · ${utils.formatMoney(entry.amount)} · ${entry.status === 'previsto' ? 'previsto' : 'realizado'}${receiptFile ? ' · anexo salvo' : ''}`
     );
   }
 
