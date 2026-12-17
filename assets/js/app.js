@@ -1086,7 +1086,8 @@
   function channelChipHtml(entry) {
     const logoClass = entry.logo && /\.svg(\?|$)/i.test(entry.logo) ? ' is-svg' : '';
     const tone = entry.profit >= 0 ? 'ok' : 'bad';
-    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}%) · clique para editar`;
+    const markupTitle = entry.cost > 0 ? ` · ${formatPct((entry.profit / entry.cost) * 100)}% sobre o custo` : '';
+    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}% sobre a venda${markupTitle}) · clique para editar`;
     return `
       <div class="cp-chip ${tone}" data-channel="${entry.id}" title="${utils.escapeHtml(title)}">
         <div class="cp-top">
@@ -1339,10 +1340,11 @@
     }
     const profit = utils.round2(Number(price) - Number(cost || 0) - Number(fees || 0));
     const pct = utils.round2((profit / Number(price)) * 100);
+    const markup = Number(cost) > 0 ? ` · ${formatPct((profit / Number(cost)) * 100)}% s/ custo` : '';
     return {
       zero: false,
       bad: profit < 0,
-      text: `Lucro ${utils.formatMoney(profit)} · ${formatPct(pct)}%`
+      text: `Lucro ${utils.formatMoney(profit)} · ${formatPct(pct)}%${markup}`
     };
   }
 
