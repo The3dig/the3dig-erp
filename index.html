@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.26">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.27">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.26">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.27">
 </head>
 <body class="auth-pending">
 
@@ -109,7 +109,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.26 · Custo total + % real</p>
+      <p class="sidebar-version">v2.0.27 · Caixa</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -177,6 +177,23 @@
               </button>
             </header>
             <div class="channel-dashboard-grid" id="channelDashboardGrid"></div>
+          </section>
+
+          <section class="card cash-card" id="cashCard">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon green"><svg class="icon"><use href="#i-chart"/></svg></span>
+                <div>
+                  <h2>Caixa</h2>
+                  <p>Saldo da conta MEI, a receber e a pagar</p>
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-new-cash>
+                <svg class="icon"><use href="#i-plus"/></svg>
+                Novo lançamento
+              </button>
+            </header>
+            <div class="cash-body" id="cashBody"></div>
           </section>
 
           <div class="dash-grid">
@@ -488,6 +505,86 @@
     </form>
   </dialog>
 
+  <!-- ================= MODAL CAIXA ================= -->
+  <dialog class="modal" id="cashDialog" aria-labelledby="cashDialogTitle">
+    <form id="cashForm" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="modal-kicker">Caixa</p>
+          <h2 id="cashDialogTitle">Novo lançamento</h2>
+          <p class="modal-sub">Receita que entrou (ou vai entrar) e despesa que saiu (ou vai sair).</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="cashDialog" aria-label="Fechar">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <input type="hidden" id="cashId">
+        <div class="field-row">
+          <label class="field">
+            <span>Tipo</span>
+            <select id="cashDirection">
+              <option value="in">Receita — entra</option>
+              <option value="out">Despesa — sai</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Situação</span>
+            <select id="cashStatus">
+              <option value="realizado">Já caiu / já saiu</option>
+              <option value="previsto">Previsto (a receber / a pagar)</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Valor (R$)</span>
+            <input type="text" id="cashAmount" inputmode="decimal" placeholder="0,00" autocomplete="off" required>
+          </label>
+          <label class="field">
+            <span>Data</span>
+            <input type="date" id="cashDate">
+          </label>
+        </div>
+        <label class="field">
+          <span>Descrição</span>
+          <input type="text" id="cashDescription" maxlength="140" placeholder="Ex: Venda da pomada no TikTok" autocomplete="off">
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Canal</span>
+            <select id="cashChannel"></select>
+          </label>
+          <label class="field">
+            <span>Categoria</span>
+            <select id="cashCategory">
+              <option>Venda</option>
+              <option>Saldo inicial</option>
+              <option>Aporte</option>
+              <option>Compra de estoque</option>
+              <option>Embalagem</option>
+              <option>Energia</option>
+              <option>Viagem</option>
+              <option>Imposto</option>
+              <option>Taxa de marketplace</option>
+              <option>Outros</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Nota <em>(NF, fornecedor, referência…)</em></span>
+          <textarea id="cashNote" rows="2" maxlength="300" placeholder="Ex: NF 12345 · fornecedor X" spellcheck="false"></textarea>
+        </label>
+        <p class="form-hint">Lançamento marcado como “previsto” fica em A receber/A pagar; quando o dinheiro cair, use o botão de baixa na lista.</p>
+        <p class="form-error" id="cashFormError" role="alert"></p>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog="cashDialog">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Salvar lançamento</button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- ================= MODAL IMPORTAÇÃO ================= -->
   <dialog class="modal modal-wide" id="importDialog" aria-labelledby="importDialogTitle">
     <header class="modal-head">
@@ -676,17 +773,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.26"></script>
-  <script src="assets/js/importer.js?v=2.0.26"></script>
-  <script src="assets/js/ui.js?v=2.0.26"></script>
-  <script src="assets/js/auth.js?v=2.0.26"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.26"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.26"></script>
-  <script src="assets/js/app.js?v=2.0.26"></script>
+  <script src="assets/js/store.js?v=2.0.27"></script>
+  <script src="assets/js/importer.js?v=2.0.27"></script>
+  <script src="assets/js/ui.js?v=2.0.27"></script>
+  <script src="assets/js/auth.js?v=2.0.27"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.27"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.27"></script>
+  <script src="assets/js/app.js?v=2.0.27"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.26', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.27', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>

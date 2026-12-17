@@ -148,6 +148,21 @@
     els.clearDemoInlineBtn = $('#clearDemoInlineBtn');
     els.importFile = $('#importFile');
 
+    els.cashBody = $('#cashBody');
+    els.cashDialog = $('#cashDialog');
+    els.cashForm = $('#cashForm');
+    els.cashDialogTitle = $('#cashDialogTitle');
+    els.cashId = $('#cashId');
+    els.cashDirection = $('#cashDirection');
+    els.cashStatus = $('#cashStatus');
+    els.cashAmount = $('#cashAmount');
+    els.cashDescription = $('#cashDescription');
+    els.cashChannel = $('#cashChannel');
+    els.cashCategory = $('#cashCategory');
+    els.cashDate = $('#cashDate');
+    els.cashNote = $('#cashNote');
+    els.cashFormError = $('#cashFormError');
+
     els.marketSummary = $('#marketSummary');
     els.marketGrid = $('#marketGrid');
 
@@ -243,6 +258,7 @@
     const bootstrapped = bootstrapInitialCatalog();
     cacheElements();
     populateImportChannelSelect();
+    populateCashChannelSelect();
     syncImportTypeUI();
     Sound.setEnabled(Store.state.settings.sound !== false);
     bindEvents();
@@ -410,6 +426,7 @@
 
     els.productForm.addEventListener('submit', handleProductSubmit);
     els.marketForm.addEventListener('submit', handleMarketSubmit);
+    els.cashForm.addEventListener('submit', handleCashSubmit);
 
     els.productForm.addEventListener('input', (event) => {
       if (event.target.matches('input, select')) {
@@ -432,6 +449,10 @@
 
     els.marketForm.addEventListener('input', () => {
       els.marketFormError.textContent = '';
+    });
+
+    els.cashForm.addEventListener('input', () => {
+      els.cashFormError.textContent = '';
     });
 
     els.productSearch.addEventListener('input', () => {
@@ -460,7 +481,7 @@
       });
     }
 
-    [els.productDialog, els.marketDialog, els.importDialog].forEach((dialog) => {
+    [els.productDialog, els.marketDialog, els.importDialog, els.cashDialog].forEach((dialog) => {
       if (!dialog) return;
       dialog.addEventListener('click', (event) => {
         if (event.target === dialog) dialog.close();
@@ -648,6 +669,29 @@
 
     if (target.closest('#clearMarketBtn')) {
       handleClearMarket();
+      return;
+    }
+
+    if (target.closest('[data-new-cash]')) {
+      openCashDialog();
+      return;
+    }
+
+    const cashRealize = target.closest('[data-cash-realize]');
+    if (cashRealize) {
+      handleCashRealize(cashRealize.dataset.cashRealize);
+      return;
+    }
+
+    const cashEdit = target.closest('[data-cash-edit]');
+    if (cashEdit) {
+      openCashDialog(cashEdit.dataset.cashEdit);
+      return;
+    }
+
+    const cashDelete = target.closest('[data-cash-delete]');
+    if (cashDelete) {
+      handleCashDelete(cashDelete.dataset.cashDelete);
     }
   }
 
@@ -804,6 +848,89 @@
     return `${utils.formatNumber(count)} ${count === 1 ? singular : pluralForm}`;
   }
 
+  function populateCashChannelSelect() {
+    if (!els.cashChannel) return;
+    els.cashChannel.innerHTML = '<option value="">Sem canal</option>' + SALES_CHANNELS.map((channel) => (
+      `<option value="${channel.id}">${escapeText(channel.name)}</option>`
+    )).join('');
+  }
+
+  function fmtCashDate(isoDate) {
+    const parts = String(isoDate || '').split('-');
+    if (parts.length !== 3) return String(isoDate || '');
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function cashChannelName(channelId) {
+    if (!channelId) return '';
+    const found = SALES_CHANNELS.find((channel) => channel.id === channelId);
+    return found ? found.name : String(channelId);
+  }
+
+  function cashRowHtml(entry, pending) {
+    const isIn = entry.direction === 'in';
+    const sign = isIn ? '+' : '−';
+    const metaParts = [
+      escapeText(entry.category || 'Outros'),
+      entry.channel ? escapeText(cashChannelName(entry.channel)) : '',
+      `${fmtCashDate(entry.entryDate)}${pending ? ' · previsto' : ''}`,
+      entry.note ? escapeText(entry.note) : ''
+    ].filter(Boolean);
+    return `
+      <li class="cash-row">
+        <div class="cash-row-main">
+          <strong title="${utils.escapeHtml(entry.description)}">${utils.escapeHtml(entry.description)}</strong>
+          <span>${metaParts.join(' · ')}</span>
+        </div>
+        <span class="cash-amount ${isIn ? 'in' : 'out'}">${sign} ${utils.formatMoney(entry.amount)}</span>
+        <div class="cash-actions">
+          ${pending ? `<button type="button" class="icon-btn" data-cash-realize="${utils.escapeHtml(entry.id)}" title="${isIn ? 'Marcar como recebido' : 'Marcar como pago'}" aria-label="${isIn ? 'Marcar como recebido' : 'Marcar como pago'}"><svg class="icon"><use href="#i-check"/></svg></button>` : ''}
+          <button type="button" class="icon-btn" data-cash-edit="${utils.escapeHtml(entry.id)}" title="Editar lançamento" aria-label="Editar ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-pencil"/></svg></button>
+          <button type="button" class="icon-btn danger" data-cash-delete="${utils.escapeHtml(entry.id)}" title="Excluir lançamento" aria-label="Excluir ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-trash"/></svg></button>
+        </div>
+      </li>
+    `;
+  }
+
+  function renderCash() {
+    if (!els.cashBody) return;
+    const summary = Store.cashSummary();
+    const list = Array.isArray(Store.state.cashEntries) ? Store.state.cashEntries : [];
+    const pending = list
+      .filter((entry) => entry.status === 'previsto')
+      .sort((a, b) => String(a.entryDate).localeCompare(String(b.entryDate)));
+    const done = list.filter((entry) => entry.status === 'realizado').slice(0, 6);
+
+    els.cashBody.innerHTML = `
+      <div class="cash-stats">
+        <div class="cash-stat">
+          <span>Saldo em conta (MEI)</span>
+          <strong class="${summary.balance < 0 ? 'cash-neg' : ''}">${utils.formatMoney(summary.balance)}</strong>
+        </div>
+        <div class="cash-stat tone-green">
+          <span>A receber (${plural(summary.pendingIn, 'item', 'itens')})</span>
+          <strong>${utils.formatMoney(summary.receivable)}</strong>
+        </div>
+        <div class="cash-stat tone-amber">
+          <span>A pagar (${plural(summary.pendingOut, 'item', 'itens')})</span>
+          <strong>${utils.formatMoney(summary.payable)}</strong>
+        </div>
+      </div>
+      ${pending.length ? `
+        <div>
+          <p class="cash-sec">A receber / a pagar</p>
+          <ul class="cash-list">${pending.map((entry) => cashRowHtml(entry, true)).join('')}</ul>
+        </div>
+      ` : ''}
+      <div>
+        <p class="cash-sec">Movimentos recentes</p>
+        ${done.length
+          ? `<ul class="cash-list">${done.map((entry) => cashRowHtml(entry, false)).join('')}</ul>`
+          : '<p class="cash-empty">Nenhum movimento ainda. Cadastre o saldo inicial pelo botão Novo lançamento.</p>'}
+      </div>
+    `;
+  }
+
   function renderDashboard() {
     const totals = Store.todayTotals();
     const inventory = Store.inventorySummary();
@@ -843,6 +970,7 @@
     ].join('');
 
     renderChannelDashboard();
+    renderCash();
 
     const low = Store.lowStock();
     els.lowStockCount.textContent = String(low.length);
@@ -2037,6 +2165,94 @@
   /* ---------------------------------------------------------
      Marketplaces
      --------------------------------------------------------- */
+
+  function openCashDialog(entryId) {
+    els.cashForm.reset();
+    els.cashFormError.textContent = '';
+    els.cashId.value = '';
+
+    const entry = entryId
+      ? Store.state.cashEntries.find((item) => item.id === entryId)
+      : null;
+
+    if (entry) {
+      els.cashId.value = entry.id;
+      els.cashDirection.value = entry.direction;
+      els.cashStatus.value = entry.status;
+      els.cashAmount.value = entry.amount.toFixed(2).replace('.', ',');
+      els.cashDescription.value = entry.description;
+      els.cashChannel.value = entry.channel || '';
+      els.cashCategory.value = entry.category || 'Outros';
+      els.cashDate.value = entry.entryDate;
+      els.cashNote.value = entry.note || '';
+      els.cashDialogTitle.textContent = 'Editar lançamento';
+    } else {
+      els.cashDirection.value = 'in';
+      els.cashStatus.value = 'realizado';
+      els.cashCategory.value = 'Venda';
+      els.cashDate.value = utils.dateKey(new Date());
+      els.cashDialogTitle.textContent = 'Novo lançamento';
+    }
+
+    els.cashDialog.showModal();
+    window.setTimeout(() => els.cashAmount.focus(), 40);
+  }
+
+  function handleCashSubmit(event) {
+    event.preventDefault();
+    els.cashFormError.textContent = '';
+
+    const result = Store.saveCashEntry({
+      id: els.cashId.value,
+      direction: els.cashDirection.value,
+      status: els.cashStatus.value,
+      amount: utils.parseMoney(els.cashAmount.value),
+      description: els.cashDescription.value,
+      channel: els.cashChannel.value || null,
+      category: els.cashCategory.value,
+      entryDate: els.cashDate.value,
+      note: els.cashNote.value
+    });
+
+    if (!result.ok) {
+      els.cashFormError.textContent = result.error || 'Verifique o lançamento e tente novamente.';
+      els.cashAmount.focus();
+      return;
+    }
+
+    els.cashDialog.close();
+    renderAll();
+    queueAutoSync();
+
+    const entry = result.entry;
+    Toast.success(
+      result.created ? 'Lançamento criado' : 'Lançamento atualizado',
+      `${entry.description} · ${utils.formatMoney(entry.amount)} · ${entry.status === 'previsto' ? 'previsto' : 'realizado'}`
+    );
+  }
+
+  function handleCashRealize(entryId) {
+    const entry = Store.realizeCashEntry(entryId);
+    if (!entry) return;
+    renderAll();
+    queueAutoSync();
+    const summary = Store.cashSummary();
+    Toast.success(
+      entry.direction === 'in' ? 'Recebido' : 'Pago',
+      `${entry.description} · ${utils.formatMoney(entry.amount)}. Saldo em conta: ${utils.formatMoney(summary.balance)}.`
+    );
+  }
+
+  function handleCashDelete(entryId) {
+    const entry = Store.state.cashEntries.find((item) => item.id === entryId);
+    if (!entry) return;
+    const confirmed = window.confirm(`Excluir o lançamento "${entry.description}" (${utils.formatMoney(entry.amount)})?`);
+    if (!confirmed) return;
+    Store.deleteCashEntry(entryId);
+    renderAll();
+    queueAutoSync();
+    Toast.info('Lançamento excluído', `${entry.description} saiu do caixa.`);
+  }
 
   function renderMarketplaces() {
     const connected = Store.connectedCount();

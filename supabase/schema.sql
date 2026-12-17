@@ -3,6 +3,7 @@
 -- Migração v2.0.19 (bancos já existentes):
 -- alter table public.products add column if not exists channel_prices jsonb not null default '{}'::jsonb;
 -- alter table public.products add column if not exists extra_cost numeric(12,2) not null default 0;
+-- Caixa: crie public.cash_entries com o SQL acima + grant select,insert,update,delete ... to anon, authenticated;
 
 create table if not exists public.products (
   id text primary key,
@@ -47,6 +48,22 @@ create table if not exists public.marketplaces (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.cash_entries (
+  id text primary key,
+  direction text not null,
+  status text not null default 'realizado',
+  amount numeric(12,2) not null default 0,
+  description text not null default '',
+  channel text,
+  category text not null default 'Outros',
+  entry_date date not null default current_date,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists cash_entries_date_idx on public.cash_entries (entry_date desc);
+
 create table if not exists public.sync_meta (
   id text primary key,
   last_push timestamptz,
@@ -74,6 +91,7 @@ alter table public.products enable row level security;
 alter table public.sales enable row level security;
 alter table public.marketplaces enable row level security;
 alter table public.sync_meta enable row level security;
+alter table public.cash_entries enable row level security;
 
 -- MVP local/privado: permite uso apenas por sessão autenticada ou chave anon.
 -- Troque estas políticas por policies autenticadas antes de publicar o ERP para terceiros.
@@ -87,6 +105,10 @@ using (true) with check (true);
 
 drop policy if exists marketplaces_all on public.marketplaces;
 create policy marketplaces_all on public.marketplaces for all
+using (true) with check (true);
+
+drop policy if exists cash_entries_all on public.cash_entries;
+create policy cash_entries_all on public.cash_entries for all
 using (true) with check (true);
 
 drop policy if exists sync_meta_all on public.sync_meta;

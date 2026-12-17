@@ -2864,3 +2864,127 @@ body.auth-pending .app { display: none; }
   color: var(--muted-2);
   white-space: normal;
 }
+
+/* =========================================================
+   Caixa (v2.0.27)
+   ========================================================= */
+
+.cash-card { margin-bottom: 20px; }
+
+.cash-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 18px 18px;
+}
+
+.cash-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cash-stat {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcfe;
+}
+
+.cash-stat span {
+  display: block;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.cash-stat strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cash-stat.tone-green strong { color: var(--green); }
+.cash-stat.tone-amber strong { color: #b45309; }
+.cash-stat strong.cash-neg { color: var(--red); }
+
+.cash-sec {
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.cash-list { display: flex; flex-direction: column; }
+
+.cash-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.cash-row:first-child { border-top: 0; }
+
+.cash-row-main { flex: 1; min-width: 0; }
+
+.cash-row-main strong {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cash-row-main span {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cash-amount {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cash-amount.in { color: var(--green); }
+.cash-amount.out { color: var(--red); }
+
+.cash-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.cash-empty {
+  padding: 8px 2px;
+  color: var(--muted-2);
+  font-size: 11.5px;
+}
+
+#cashNote { min-height: 64px; }
+
+@media (max-width: 720px) {
+  .cash-stat strong { font-size: 15px; }
+  .cash-body { padding: 12px 14px 14px; }
+}

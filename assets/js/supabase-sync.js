@@ -94,6 +94,55 @@
     return window.ERP.Store.importProducts(products, { mode: 'replace' });
   }
 
+  function cashRow(entry) {
+    return {
+      id: entry.id,
+      direction: entry.direction === 'out' ? 'out' : 'in',
+      status: entry.status === 'previsto' ? 'previsto' : 'realizado',
+      amount: Number(entry.amount || 0),
+      description: entry.description || '',
+      channel: entry.channel || null,
+      category: entry.category || 'Outros',
+      entry_date: entry.entryDate || null,
+      note: entry.note || '',
+      created_at: entry.createdAt || new Date().toISOString(),
+      updated_at: entry.updatedAt || new Date().toISOString()
+    };
+  }
+
+  async function pushCash() {
+    const entries = (window.ERP.Store.state.cashEntries || []).map(cashRow);
+    if (entries.length) {
+      await request('cash_entries?on_conflict=id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(entries)
+      });
+    }
+    return entries.length;
+  }
+
+  async function pullCash() {
+    const rows = await request('cash_entries?select=*&order=entry_date.desc', { method: 'GET' });
+    if (!Array.isArray(rows) || !rows.length) {
+      return { ok: true, count: 0, preserved: true };
+    }
+    const entries = rows.map((row) => ({
+      id: row.id,
+      direction: row.direction,
+      status: row.status,
+      amount: Number(row.amount || 0),
+      description: row.description || '',
+      channel: row.channel || null,
+      category: row.category || 'Outros',
+      entryDate: row.entry_date,
+      note: row.note || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }));
+    return window.ERP.Store.replaceCashEntries(entries);
+  }
+
   async function pushSales() {
     const sales = window.ERP.Store.state.sales.map((sale) => ({
       id: sale.id,
@@ -138,6 +187,7 @@
 
   async function pushAll() {
     const products = await pushProducts();
+    const cash = await pushCash();
     const sales = await pushSales();
     const marketplaces = await pushMarketplaces();
     await request('sync_meta?on_conflict=id', {
@@ -145,7 +195,7 @@
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString(), last_pull: null, schema_version: 3 }])
     });
-    return { products, sales, marketplaces };
+    return { products, sales, marketplaces, cash };
   }
 
   async function testConnection() {
@@ -173,7 +223,7 @@
 
     realtimeChannel = realtimeClient.channel('the3dig-live');
 
-    ['products', 'sales', 'marketplaces'].forEach((table) => {
+    ['products', 'sales', 'marketplaces', 'cash_entries'].forEach((table) => {
       realtimeChannel.on(
         'postgres_changes',
         { event: '*', schema: 'public', table },
@@ -219,6 +269,7 @@
     }
     try {
       await pullProducts();
+      await pullCash();
       return { ok: true, pushed };
     } catch (error) {
       return { ok: false, reason: 'offline', error: error.message };
@@ -252,6 +303,8 @@
     pushMarketplaces,
     pushAll,
     pullProducts,
+    pullCash,
+    pushCash,
     autoPull,
     autoPush,
     startRealtime

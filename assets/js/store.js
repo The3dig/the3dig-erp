@@ -488,6 +488,40 @@
       });
   }
 
+  function normalizeCashEntry(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const direction = raw.direction === 'out' ? 'out' : 'in';
+    const status = raw.status === 'previsto' ? 'previsto' : 'realizado';
+    const amountNumber = Number(raw.amount);
+    const amount = Number.isFinite(amountNumber) && amountNumber > 0 ? utils.round2(amountNumber) : 0;
+    if (!(amount > 0)) return null;
+    const dateText = typeof raw.entryDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.entryDate)
+      ? raw.entryDate.slice(0, 10)
+      : utils.dateKey(new Date());
+    const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
+    return {
+      id: /^[A-Za-z0-9_-]{1,80}$/.test(rawId) ? rawId : utils.uid('c'),
+      direction,
+      status,
+      amount,
+      description: String(raw.description == null ? '' : raw.description).trim().slice(0, 140)
+        || (direction === 'in' ? 'Receita' : 'Despesa'),
+      channel: raw.channel ? String(raw.channel).trim().slice(0, 40) : null,
+      category: String(raw.category == null ? '' : raw.category).trim().slice(0, 40) || 'Outros',
+      entryDate: dateText,
+      note: String(raw.note == null ? '' : raw.note).trim().slice(0, 300),
+      createdAt: validIso(raw.createdAt) || new Date().toISOString(),
+      updatedAt: validIso(raw.updatedAt) || new Date().toISOString()
+    };
+  }
+
+  function sortCashEntries(list) {
+    return (Array.isArray(list) ? list : []).sort((a, b) => (
+      String(b.entryDate).localeCompare(String(a.entryDate)) ||
+      (new Date(b.createdAt) - new Date(a.createdAt))
+    ));
+  }
+
   function normalizeState(raw) {
     const products = [];
     const seenSkus = new Set();
@@ -515,6 +549,9 @@
       createdAt: validIso(raw.createdAt) || new Date().toISOString(),
       products,
       sales,
+      cashEntries: sortCashEntries(
+        (Array.isArray(raw.cashEntries) ? raw.cashEntries : []).map(normalizeCashEntry).filter(Boolean)
+      ),
       marketplaces: mergeMarketplaces(raw.marketplaces),
       settings: normalizeSettings(raw.settings)
     };
@@ -554,7 +591,7 @@
 
   function productChannelEntries(product) {
     const src = product || {};
-    return channelEntriesFor(src.channelPrices, src.cost);
+    return channelEntriesFor(src.channelPrices, totalCostOf(src));
   }
 
   /* ---------------------------------------------------------
@@ -634,6 +671,7 @@
       createdAt: now.toISOString(),
       products,
       sales: buildSeedSales(products, now),
+      cashEntries: [],
       marketplaces: defaultMarketplaces(),
       settings: { ...DEFAULT_SETTINGS }
     };
@@ -1279,6 +1317,134 @@
       };
     },
 
+    cashSummary() {
+      const list = state && Array.isArray(state.cashEntries) ? state.cashEntries : [];
+      let balance = 0;
+      let receivable = 0;
+      let payable = 0;
+      let inDone = 0;
+      let outDone = 0;
+      let pendingIn = 0;
+      let pendingOut = 0;
+      list.forEach((entry) => {
+        if (entry.status === 'realizado') {
+          if (entry.direction === 'in') { balance += entry.amount; inDone += entry.amount; }
+          else { balance -= entry.amount; outDone += entry.amount; }
+        } else if (entry.direction === 'in') {
+          receivable += entry.amount;
+          pendingIn += 1;
+        } else {
+          payable += entry.amount;
+          pendingOut += 1;
+        }
+      });
+      return {
+        balance: utils.round2(balance),
+        receivable: utils.round2(receivable),
+        payable: utils.round2(payable),
+        inDone: utils.round2(inDone),
+        outDone: utils.round2(outDone),
+        pendingIn,
+        pendingOut,
+        count: list.length
+      };
+    },
+
+    saveCashEntry(input) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const data = input && typeof input === 'object' ? input : {};
+      const direction = data.direction === 'out' ? 'out' : 'in';
+      const status = data.status === 'previsto' ? 'previsto' : 'realizado';
+      const amount = Number(data.amount);
+      const description = String(data.description == null ? '' : data.description).trim().slice(0, 140);
+      const channel = data.channel ? String(data.channel).trim().slice(0, 40) : null;
+      const category = String(data.category == null ? '' : data.category).trim().slice(0, 40) || 'Outros';
+      const entryDate = typeof data.entryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.entryDate)
+        ? data.entryDate
+        : utils.dateKey(new Date());
+      const note = String(data.note == null ? '' : data.note).trim().slice(0, 300);
+
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return { ok: false, error: 'Informe um valor maior que zero.' };
+      }
+
+      const now = new Date().toISOString();
+      const id = typeof data.id === 'string' ? data.id : '';
+      const existing = id ? state.cashEntries.find((entry) => entry.id === id) : null;
+
+      if (existing) {
+        Object.assign(existing, {
+          direction,
+          status,
+          amount: utils.round2(amount),
+          description: description || (direction === 'in' ? 'Receita' : 'Despesa'),
+          channel,
+          category,
+          entryDate,
+          note,
+          updatedAt: now
+        });
+        sortCashEntries(state.cashEntries);
+        persist();
+        return { ok: true, entry: existing, created: false };
+      }
+
+      const entry = {
+        id: utils.uid('c'),
+        direction,
+        status,
+        amount: utils.round2(amount),
+        description: description || (direction === 'in' ? 'Receita' : 'Despesa'),
+        channel,
+        category,
+        entryDate,
+        note,
+        createdAt: now,
+        updatedAt: now
+      };
+      state.cashEntries.unshift(entry);
+      sortCashEntries(state.cashEntries);
+      persist();
+      return { ok: true, entry, created: true };
+    },
+
+    deleteCashEntry(id) {
+      if (!state) return false;
+      const index = state.cashEntries.findIndex((entry) => entry.id === id);
+      if (index < 0) return false;
+      state.cashEntries.splice(index, 1);
+      persist();
+      return true;
+    },
+
+    realizeCashEntry(id) {
+      if (!state) return null;
+      const entry = state.cashEntries.find((item) => item.id === id);
+      if (!entry) return null;
+      entry.status = 'realizado';
+      entry.entryDate = utils.dateKey(new Date());
+      entry.updatedAt = new Date().toISOString();
+      sortCashEntries(state.cashEntries);
+      persist();
+      return entry;
+    },
+
+    replaceCashEntries(items) {
+      if (!state) return { ok: false, count: 0 };
+      const seen = new Set();
+      const list = (Array.isArray(items) ? items : [])
+        .map(normalizeCashEntry)
+        .filter(Boolean)
+        .filter((entry) => {
+          if (seen.has(entry.id)) return false;
+          seen.add(entry.id);
+          return true;
+        });
+      state.cashEntries = sortCashEntries(list);
+      persist();
+      return { ok: true, count: state.cashEntries.length };
+    },
+
     hasDemoData() {
       if (!state) return 0;
       const seed = new Set(SEED_SKUS);
@@ -1406,6 +1572,7 @@
         data: {
           products: state.products,
           sales: state.sales,
+          cashEntries: state.cashEntries || [],
           marketplaces: state.marketplaces,
           settings: state.settings
         }
@@ -1457,6 +1624,9 @@
         createdAt: validIso(data.createdAt) || new Date().toISOString(),
         products,
         sales,
+        cashEntries: sortCashEntries(
+          (Array.isArray(data.cashEntries) ? data.cashEntries : []).map(normalizeCashEntry).filter(Boolean)
+        ),
         marketplaces: mergeMarketplaces(data.marketplaces),
         settings: normalizeSettings(data.settings)
       };
