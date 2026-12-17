@@ -1,4 +1,4 @@
-const CACHE_NAME = 'the3dig-erp-v2.0.19';
+const CACHE_NAME = 'the3dig-erp-v2.0.20';
 const APP_SHELL = [
   './',
   './index.html',

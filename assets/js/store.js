@@ -444,7 +444,7 @@
       const entry = src[channel.id];
       if (!entry || typeof entry !== 'object') return;
       const price = Number(entry.price);
-      if (!Number.isFinite(price) || price <= 0) return;
+      if (!Number.isFinite(price) || price < 0) return;
       const feesNumber = Number(entry.fees);
       const fees = Number.isFinite(feesNumber) && feesNumber >= 0 ? utils.round2(feesNumber) : 0;
       out[channel.id] = { price: utils.round2(price), fees };
@@ -456,7 +456,7 @@
     const prices = normalizeChannelPrices(channelPrices);
     const baseCost = Math.max(0, Number(cost) || 0);
     return SALES_CHANNELS
-      .filter((channel) => prices[channel.id])
+      .filter((channel) => prices[channel.id] && prices[channel.id].price > 0)
       .map((channel) => {
         const entry = prices[channel.id];
         const profit = utils.round2(entry.price - baseCost - entry.fees);

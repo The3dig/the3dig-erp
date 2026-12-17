@@ -1112,7 +1112,7 @@
 
     if (activeChannelFilter) {
       filtered = filtered.filter((product) => (
-        Boolean(product.channelPrices && product.channelPrices[activeChannelFilter]) ||
+        Boolean(product.channelPrices && product.channelPrices[activeChannelFilter] && Number(product.channelPrices[activeChannelFilter].price) > 0) ||
         (product.channel || 'mercadolivre') === activeChannelFilter
       ));
     }

@@ -409,7 +409,7 @@
       seen.add(sku);
 
       const price = parseMoney(get(priceIdx));
-      if (!Number.isFinite(price) || price <= 0) {
+      if (!Number.isFinite(price) || price < 0) {
         skipped.push({ line, reason: `SKU ${sku}: preço de venda inválido.` });
         return;
       }
