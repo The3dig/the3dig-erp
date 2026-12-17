@@ -364,6 +364,8 @@
     const minStock = Number.isFinite(minNumber) && minNumber >= 0 ? Math.floor(minNumber) : 0;
     const costNumber = Number(raw.cost);
     const cost = Number.isFinite(costNumber) && costNumber >= 0 ? utils.round2(costNumber) : 0;
+    const extraCostNumber = Number(raw.extraCost);
+    const extraCost = Number.isFinite(extraCostNumber) && extraCostNumber >= 0 ? utils.round2(extraCostNumber) : 0;
     const competitionNumber = Number(raw.competitionPrice);
     const competitionPrice = Number.isFinite(competitionNumber) && competitionNumber > 0
       ? utils.round2(competitionNumber)
@@ -381,6 +383,7 @@
       name,
       price: utils.round2(price),
       cost,
+      extraCost,
       stock: Math.floor(stockNumber),
       minStock,
       competitionPrice,
@@ -452,6 +455,13 @@
     return out;
   }
 
+  function totalCostOf(product) {
+    const src = product || {};
+    return utils.round2(
+      Math.max(0, Number(src.cost) || 0) + Math.max(0, Number(src.extraCost) || 0)
+    );
+  }
+
   function channelEntriesFor(channelPrices, cost) {
     const prices = normalizeChannelPrices(channelPrices);
     const baseCost = Math.max(0, Number(cost) || 0);
@@ -460,7 +470,7 @@
       .map((channel) => {
         const entry = prices[channel.id];
         const profit = utils.round2(entry.price - baseCost - entry.fees);
-        const marginPct = entry.price > 0 ? utils.round2((profit / entry.price) * 100) : 0;
+        const marginPct = baseCost > 0 ? utils.round2((profit / baseCost) * 100) : 0;
         return {
           id: channel.id,
           name: channel.name,
@@ -743,7 +753,7 @@
     const products = state ? state.products : [];
     const units = products.reduce((sum, product) => sum + product.stock, 0);
     const value = utils.round2(products.reduce((sum, product) => sum + product.stock * product.price, 0));
-    const costValue = utils.round2(products.reduce((sum, product) => sum + product.stock * (product.cost || 0), 0));
+    const costValue = utils.round2(products.reduce((sum, product) => sum + product.stock * totalCostOf(product), 0));
     return {
       products: products.length,
       units,
@@ -756,7 +766,7 @@
 
   function catalogIssues() {
     if (!state) return { missingCost: [], zeroStock: [], total: 0 };
-    const missingCost = state.products.filter((product) => !(Number(product.cost) > 0));
+    const missingCost = state.products.filter((product) => !(totalCostOf(product) > 0));
     const zeroStock = state.products.filter((product) => Number(product.stock) === 0);
     return {
       missingCost,
@@ -786,7 +796,7 @@
     const low = products.filter((product) => (
       Number(product.minStock) > 0 && product.stock <= product.minStock
     ));
-    const missingCost = products.filter((product) => !(Number(product.cost) > 0));
+    const missingCost = products.filter((product) => !(totalCostOf(product) > 0));
     const units = products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
     const status = marketplaceStatus(channelId);
     const attention = low.length + missingCost.length
@@ -830,14 +840,14 @@
       ? product.channel
       : DEFAULT_CHANNEL;
     const channel = MARKETPLACES.find((market) => market.id === channelId);
-    const margin = priceMargin(product.price, product.cost, channelId);
+    const margin = priceMargin(product.price, totalCostOf(product), channelId);
 
     const qty = product.stock >= 12 && Math.random() < 0.3 ? 2 : 1;
     product.stock = Math.max(0, product.stock - qty);
     product.updatedAt = new Date().toISOString();
 
     const total = utils.round2(product.price * qty);
-    const itemCost = utils.round2((product.cost || 0) * qty);
+    const itemCost = utils.round2(totalCostOf(product) * qty);
     const itemFees = utils.round2((margin.commission + margin.fixedFee) * qty);
     const itemProfit = utils.round2(total - itemCost - itemFees);
     const sale = {
@@ -917,6 +927,7 @@
       const stock = Number(data.stock);
       const minStock = data.minStock === '' || data.minStock == null ? 0 : Number(data.minStock);
       const cost = data.cost === '' || data.cost == null ? 0 : Number(data.cost);
+      const extraCost = data.extraCost === '' || data.extraCost == null ? 0 : Number(data.extraCost);
       const competitionRaw = data.competitionPrice;
       const competitionBlank = competitionRaw === '' || competitionRaw == null;
       const competitionPrice = competitionBlank ? null : Number(competitionRaw);
@@ -941,6 +952,10 @@
 
       if (!Number.isFinite(cost) || cost < 0) {
         errors.cost = 'Informe o custo do produto (ex: 39,90).';
+      }
+
+      if (!Number.isFinite(extraCost) || extraCost < 0) {
+        errors.extraCost = 'Informe os custos adicionais (ex: 1,00 de embalagem) ou deixe zerado.';
       }
 
       if (!competitionBlank && (!Number.isFinite(competitionPrice) || competitionPrice <= 0)) {
@@ -983,6 +998,9 @@
       const resolvedCompetitionUrl = data.competitionUrl === undefined && existing
         ? existing.competitionUrl
         : competitionUrl;
+      const resolvedExtraCost = data.extraCost === undefined && existing
+        ? (Number(existing.extraCost) || 0)
+        : utils.round2(extraCost);
 
       if (existing) {
         Object.assign(existing, {
@@ -990,6 +1008,7 @@
           name,
           price: utils.round2(price),
           cost: utils.round2(cost),
+          extraCost: resolvedExtraCost,
           stock: Math.floor(stock),
           minStock: Math.floor(minStock),
           competitionPrice: resolvedCompetitionPrice,
@@ -1015,6 +1034,7 @@
         name,
         price: utils.round2(price),
         cost: utils.round2(cost),
+        extraCost: utils.round2(extraCost),
         stock: Math.floor(stock),
         minStock: Math.floor(minStock),
         competitionPrice: competitionPrice == null ? null : utils.round2(competitionPrice),
@@ -1149,6 +1169,7 @@
             name: product.name,
             price: product.price,
             cost: product.cost,
+            extraCost: src.extraCost === undefined ? (Number(existing.extraCost) || 0) : product.extraCost,
             stock: product.stock,
             minStock: product.minStock,
             competitionPrice: product.competitionPrice,
@@ -1287,6 +1308,8 @@
     },
 
     productChannelEntries,
+
+    totalCostOf,
 
     channelPricesFor(product) {
       return normalizeChannelPrices(product && product.channelPrices);

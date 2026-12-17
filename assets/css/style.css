@@ -2855,3 +2855,12 @@ body.auth-pending .app { display: none; }
 
 .cp-edit .cp-profit.is-muted { color: var(--muted); }
 .cp-edit .cp-profit.bad { color: var(--red); }
+
+/* Custo total + quebra compra/adicionais (v2.0.26) */
+.ce-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 10px;
+  color: var(--muted-2);
+  white-space: normal;
+}

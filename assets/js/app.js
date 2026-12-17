@@ -158,6 +158,7 @@
     els.productSku = $('#productSku');
     els.productName = $('#productName');
     els.productCost = $('#productCost');
+    els.productExtraCost = $('#productExtraCost');
     els.productPrice = $('#productPrice');
     els.productStock = $('#productStock');
     els.productMinStock = $('#productMinStock');
@@ -1086,8 +1087,7 @@
   function channelChipHtml(entry) {
     const logoClass = entry.logo && /\.svg(\?|$)/i.test(entry.logo) ? ' is-svg' : '';
     const tone = entry.profit >= 0 ? 'ok' : 'bad';
-    const markupTitle = entry.cost > 0 ? ` · ${formatPct((entry.profit / entry.cost) * 100)}% sobre o custo` : '';
-    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}% sobre a venda${markupTitle}) · clique para editar`;
+    const title = `${entry.name}: venda ${utils.formatMoney(entry.price)} · taxas ${utils.formatMoney(entry.fees)} · lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}% sobre o custo total) · clique para editar`;
     return `
       <div class="cp-chip ${tone}" data-channel="${entry.id}" title="${utils.escapeHtml(title)}">
         <div class="cp-top">
@@ -1168,7 +1168,9 @@
       const tone = stockQty === 0 ? 'out' : (product.minStock > 0 && stockQty <= product.minStock ? 'low' : 'ok');
       const stockLabel = stockQty === 0 ? 'Sem estoque' : `${utils.formatNumber(stockQty)} un.`;
       const hue = utils.hue(product.name);
-      const entries = Store.channelEntriesFor(product.channelPrices, product.cost);
+      const totalCost = Store.totalCostOf(product);
+      const extraCostValue = Number(product.extraCost) || 0;
+      const entries = Store.channelEntriesFor(product.channelPrices, totalCost);
       const missingCostBadge = !(Number(product.cost) > 0)
         ? '<span class="issue-badge cost">Custo pendente</span>'
         : '';
@@ -1202,8 +1204,9 @@
           <td class="col-custoestoque">
             <div class="ce-stack">
               <div class="ce-custo">
-                <span class="ce-label">Custo</span>
-                <strong>${utils.formatMoney(product.cost || 0)}</strong>
+                <span class="ce-label">Custo total</span>
+                <strong>${utils.formatMoney(totalCost)}</strong>
+                ${extraCostValue > 0 ? `<span class="ce-sub">compra ${utils.formatMoney(product.cost || 0)} + ${utils.formatMoney(extraCostValue)}</span>` : ''}
               </div>
               <div class="ce-estoque">
                 <span class="ce-label">Estoque</span>
@@ -1228,6 +1231,7 @@
       els.productSku,
       els.productName,
       els.productCost,
+      els.productExtraCost,
       els.productPrice,
       els.productStock,
       els.productMinStock
@@ -1268,12 +1272,14 @@
       els.productSku.value = product.sku;
       els.productName.value = product.name;
       els.productCost.value = product.cost ? product.cost.toFixed(2).replace('.', ',') : '';
+      els.productExtraCost.value = product.extraCost ? product.extraCost.toFixed(2).replace('.', ',') : '';
       els.productPrice.value = product.price.toFixed(2).replace('.', ',');
       els.productStock.value = String(product.stock);
       els.productMinStock.value = String(product.minStock);
       dialogChannelPrices = Store.channelPricesFor(product);
     } else {
       els.productCost.value = '';
+      els.productExtraCost.value = '';
       els.productStock.value = '0';
       els.productMinStock.value = '0';
     }
@@ -1326,12 +1332,19 @@
     `;
   }
 
-  function dialogCost() {
-    const costRaw = els.productCost ? utils.parseMoney(els.productCost.value) : NaN;
+  function dialogCostParts() {
     const existing = els.productId.value
       ? Store.state.products.find((item) => item.id === els.productId.value)
       : null;
-    return Number.isFinite(costRaw) ? Math.max(0, costRaw) : (existing ? Number(existing.cost) || 0 : 0);
+    const costRaw = els.productCost ? utils.parseMoney(els.productCost.value) : NaN;
+    const extraRaw = els.productExtraCost ? utils.parseMoney(els.productExtraCost.value) : NaN;
+    const cost = Number.isFinite(costRaw) ? Math.max(0, costRaw) : (existing ? Number(existing.cost) || 0 : 0);
+    const extra = Number.isFinite(extraRaw) ? Math.max(0, extraRaw) : (existing ? Number(existing.extraCost) || 0 : 0);
+    return { cost, extra, total: utils.round2(cost + extra) };
+  }
+
+  function dialogCost() {
+    return dialogCostParts().total;
   }
 
   function channelProfitInfo(price, fees, cost) {
@@ -1339,12 +1352,13 @@
       return { zero: true, bad: false, text: 'Zerado — não vende aqui' };
     }
     const profit = utils.round2(Number(price) - Number(cost || 0) - Number(fees || 0));
-    const pct = utils.round2((profit / Number(price)) * 100);
-    const markup = Number(cost) > 0 ? ` · ${formatPct((profit / Number(cost)) * 100)}% s/ custo` : '';
+    const pctText = Number(cost) > 0
+      ? `${formatPct((profit / Number(cost)) * 100)}% s/ custo total`
+      : 'sem custo';
     return {
       zero: false,
       bad: profit < 0,
-      text: `Lucro ${utils.formatMoney(profit)} · ${formatPct(pct)}%${markup}`
+      text: `Lucro ${utils.formatMoney(profit)} · ${pctText}`
     };
   }
 
@@ -1382,7 +1396,8 @@
 
   function renderPricingPreview() {
     if (!els.pricingPreview) return;
-    const cost = dialogCost();
+    const costParts = dialogCostParts();
+    const cost = costParts.total;
     const prices = dialogChannelPrices && typeof dialogChannelPrices === 'object' ? dialogChannelPrices : {};
     let activeCount = 0;
 
@@ -1422,7 +1437,7 @@
       <div class="pricing-preview-head">
         <div>
           <p class="pricing-preview-title">Preços por canal</p>
-          <p class="pricing-preview-sub">Custo no cálculo: ${utils.formatMoney(cost)} · edite venda e taxas — o lucro é calculado na hora</p>
+          <p class="pricing-preview-sub">Custo total: ${utils.formatMoney(cost)}${costParts.extra > 0 ? ` (compra ${utils.formatMoney(costParts.cost)} + adicionais ${utils.formatMoney(costParts.extra)})` : ''} · edite venda e taxas — o % é sobre o custo total</p>
         </div>
         <span class="count-pill soft">${plural(activeCount, 'ativo', 'ativos')}</span>
       </div>
@@ -1437,6 +1452,7 @@
     const stockText = els.productStock.value.trim();
     const minStockText = els.productMinStock.value.trim();
     const costText = els.productCost.value.trim();
+    const extraCostText = els.productExtraCost.value.trim();
 
     syncChannelInputs();
 
@@ -1445,6 +1461,7 @@
       sku: els.productSku.value,
       name: els.productName.value,
       cost: costText === '' ? 0 : utils.parseMoney(costText),
+      extraCost: extraCostText === '' ? 0 : utils.parseMoney(extraCostText),
       price: utils.parseMoney(els.productPrice.value),
       stock: utils.hasDigits(stockText) ? Number(stockText) : NaN,
       minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN),
@@ -1456,6 +1473,7 @@
         sku: els.productSku,
         name: els.productName,
         cost: els.productCost,
+        extraCost: els.productExtraCost,
         price: els.productPrice,
         stock: els.productStock,
         minStock: els.productMinStock

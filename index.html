@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.25">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.26">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.25">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.26">
 </head>
 <body class="auth-pending">
 
@@ -109,7 +109,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.25 · Lucro: margem + markup</p>
+      <p class="sidebar-version">v2.0.26 · Custo total + % real</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -370,13 +370,20 @@
           </div>
           <div class="field-row">
             <label class="field">
-              <span>Preço de custo (R$)</span>
+              <span>Preço de custo — compra (R$)</span>
               <input type="text" id="productCost" inputmode="decimal" placeholder="0,00" autocomplete="off">
             </label>
             <label class="field">
               <span>Preço base (R$)</span>
               <input type="text" id="productPrice" inputmode="decimal" placeholder="0,00" autocomplete="off" required>
             </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Custos adicionais (R$)</span>
+              <input type="text" id="productExtraCost" inputmode="decimal" placeholder="0,00" autocomplete="off">
+            </label>
+            <p class="form-hint">Embalagem, energia, viagem, imposto etc. Soma com o custo da compra no lucro e no %.</p>
           </div>
           <div class="field-row">
             <label class="field">
@@ -393,7 +400,7 @@
 
         <section class="modal-panel" data-product-panel="pricing" hidden>
           <div class="pricing-preview" id="pricingPreview"></div>
-          <p class="form-hint">Edite a venda e as taxas de cada canal — o lucro é calculado na hora (preço − custo − taxas, margem sobre o preço de venda). Canal zerado não aparece no catálogo.</p>
+          <p class="form-hint">Edite a venda e as taxas de cada canal — o lucro sai na hora (preço − custo total − taxas) e o % é sobre o custo total. Canal zerado não aparece no catálogo.</p>
         </section>
 
         <p class="form-error" id="productFormError" role="alert"></p>
@@ -669,17 +676,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.25"></script>
-  <script src="assets/js/importer.js?v=2.0.25"></script>
-  <script src="assets/js/ui.js?v=2.0.25"></script>
-  <script src="assets/js/auth.js?v=2.0.25"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.25"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.25"></script>
-  <script src="assets/js/app.js?v=2.0.25"></script>
+  <script src="assets/js/store.js?v=2.0.26"></script>
+  <script src="assets/js/importer.js?v=2.0.26"></script>
+  <script src="assets/js/ui.js?v=2.0.26"></script>
+  <script src="assets/js/auth.js?v=2.0.26"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.26"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.26"></script>
+  <script src="assets/js/app.js?v=2.0.26"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.25', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.26', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>

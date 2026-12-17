@@ -2,12 +2,14 @@
 -- Execute no SQL Editor do projeto Supabase.
 -- Migração v2.0.19 (bancos já existentes):
 -- alter table public.products add column if not exists channel_prices jsonb not null default '{}'::jsonb;
+-- alter table public.products add column if not exists extra_cost numeric(12,2) not null default 0;
 
 create table if not exists public.products (
   id text primary key,
   sku text not null,
   name text not null,
   cost numeric(12,2) not null default 0,
+  extra_cost numeric(12,2) not null default 0,
   price numeric(12,2) not null default 0,
   stock integer not null default 0,
   min_stock integer not null default 5,
