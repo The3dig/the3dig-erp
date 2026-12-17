@@ -6,11 +6,12 @@
 
   const { Store, MARKETPLACES, SALES_CHANNELS, utils, Toast, Sound, Importer } = window.ERP;
 
-  const VIEWS = ['dashboard', 'products', 'marketplaces'];
+  const VIEWS = ['dashboard', 'products', 'marketplaces', 'cash'];
   const HASH_BY_VIEW = {
     dashboard: '#painel',
     products: '#produtos',
-    marketplaces: '#marketplaces'
+    marketplaces: '#marketplaces',
+    cash: '#caixa'
   };
   const VIEW_BY_HASH = {
     painel: 'dashboard',
@@ -18,7 +19,9 @@
     produtos: 'products',
     products: 'products',
     marketplaces: 'marketplaces',
-    canais: 'marketplaces'
+    canais: 'marketplaces',
+    caixa: 'cash',
+    cash: 'cash'
   };
 
   const $ = (selector, root) => (root || document).querySelector(selector);

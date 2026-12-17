@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.29">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.30">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.29">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.30">
 </head>
 <body class="auth-pending">
 
@@ -97,6 +97,10 @@
           <svg class="icon"><use href="#i-store"/></svg>
           <span>Marketplaces</span>
         </button>
+        <button type="button" class="nav-item" data-nav="cash">
+          <svg class="icon"><use href="#i-chart"/></svg>
+          <span>Caixa</span>
+        </button>
       </nav>
 
       <div class="sidebar-foot">
@@ -109,7 +113,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.29 · Aviso de saldo no caixa</p>
+      <p class="sidebar-version">v2.0.30 · Aba Caixa</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -179,22 +183,6 @@
             <div class="channel-dashboard-grid" id="channelDashboardGrid"></div>
           </section>
 
-          <section class="card cash-card" id="cashCard">
-            <header class="card-head">
-              <div class="card-title">
-                <span class="card-icon green"><svg class="icon"><use href="#i-chart"/></svg></span>
-                <div>
-                  <h2>Caixa</h2>
-                  <p>Saldo da conta MEI, a receber e a pagar</p>
-                </div>
-              </div>
-              <button type="button" class="btn btn-primary btn-sm" data-new-cash>
-                <svg class="icon"><use href="#i-plus"/></svg>
-                Novo lançamento
-              </button>
-            </header>
-            <div class="cash-body" id="cashBody"></div>
-          </section>
 
           <div class="dash-grid">
             <section class="card stock-card" id="lowStockCard">
@@ -348,6 +336,27 @@
               <p>Nenhum canal está conectado agora. Ter chaves salvas não significa estar conectado: o status só fica verde quando a API oficial do marketplace é autenticada e responde. Até lá, o painel mostra vendas e pedidos como zero, sem números simulados.</p>
             </div>
           </div>
+        </section>
+
+        <!-- ================= CAIXA ================= -->
+        <section class="view" data-view="cash">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Operação</p>
+              <h1>Caixa</h1>
+              <p class="page-sub">Saldo da conta MEI, a receber e a pagar — sem abrir o banco.</p>
+            </div>
+            <div class="head-actions">
+              <button type="button" class="btn btn-primary" data-new-cash>
+                <svg class="icon"><use href="#i-plus"/></svg>
+                Novo lançamento
+              </button>
+            </div>
+          </div>
+
+          <section class="card cash-card" id="cashCard">
+            <div class="cash-body" id="cashBody"></div>
+          </section>
         </section>
       </main>
     </div>
@@ -773,17 +782,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.29"></script>
-  <script src="assets/js/importer.js?v=2.0.29"></script>
-  <script src="assets/js/ui.js?v=2.0.29"></script>
-  <script src="assets/js/auth.js?v=2.0.29"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.29"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.29"></script>
-  <script src="assets/js/app.js?v=2.0.29"></script>
+  <script src="assets/js/store.js?v=2.0.30"></script>
+  <script src="assets/js/importer.js?v=2.0.30"></script>
+  <script src="assets/js/ui.js?v=2.0.30"></script>
+  <script src="assets/js/auth.js?v=2.0.30"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.30"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.30"></script>
+  <script src="assets/js/app.js?v=2.0.30"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.29', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.30', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
