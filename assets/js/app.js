@@ -6,11 +6,12 @@
 
   const { Store, MARKETPLACES, SALES_CHANNELS, utils, Toast, Sound, Importer } = window.ERP;
 
-  const VIEWS = ['dashboard', 'products', 'marketplaces', 'cash'];
+  const VIEWS = ['dashboard', 'products', 'marketplaces', 'simulation', 'cash'];
   const HASH_BY_VIEW = {
     dashboard: '#painel',
     products: '#produtos',
     marketplaces: '#marketplaces',
+    simulation: '#simulacao',
     cash: '#caixa'
   };
   const VIEW_BY_HASH = {
@@ -20,6 +21,9 @@
     products: 'products',
     marketplaces: 'marketplaces',
     canais: 'marketplaces',
+    simulacao: 'simulation',
+    simulador: 'simulation',
+    simulation: 'simulation',
     caixa: 'cash',
     cash: 'cash'
   };
@@ -186,6 +190,29 @@
     els.pricingPreview = $('#pricingPreview');
     els.productFormError = $('#productFormError');
 
+    els.simChannelBar = $('#simChannelBar');
+    els.simForm = $('#simForm');
+    els.simFormHint = $('#simFormHint');
+    els.simName = $('#simName');
+    els.simCost = $('#simCost');
+    els.simPrice = $('#simPrice');
+    els.simExtra = $('#simExtra');
+    els.simCommission = $('#simCommission');
+    els.simFixedFee = $('#simFixedFee');
+    els.simResultCard = $('#simResultCard');
+    els.simSeal = $('#simSeal');
+    els.simTotalFees = $('#simTotalFees');
+    els.simFeesDetail = $('#simFeesDetail');
+    els.simProfit = $('#simProfit');
+    els.simMargin = $('#simMargin');
+    els.simMarginDetail = $('#simMarginDetail');
+    els.simBreakeven = $('#simBreakeven');
+    els.simTarget20 = $('#simTarget20');
+    els.simRivalsHint = $('#simRivalsHint');
+    els.simRivalsBar = $('#simRivalsBar');
+    els.simRivalsList = $('#simRivalsList');
+    els.simRivalsExtra = $('#simRivalsExtra');
+
     els.marketDialog = $('#marketDialog');
     els.marketForm = $('#marketForm');
     els.marketDialogTitle = $('#marketDialogTitle');
@@ -268,6 +295,7 @@
     syncImportTypeUI();
     Sound.setEnabled(Store.state.settings.sound !== false);
     bindEvents();
+    initSimulation();
     syncSoundUI();
     setTodayLabel();
     navigate(viewFromHash(), { replaceHash: true });
@@ -456,6 +484,16 @@
     els.marketForm.addEventListener('input', () => {
       els.marketFormError.textContent = '';
     });
+
+    if (els.simForm) {
+      els.simForm.addEventListener('input', handleSimInput);
+      els.simForm.addEventListener('keydown', handleSimKeydown);
+      els.simForm.addEventListener('focusout', handleSimFocusout);
+      els.simChannelBar.addEventListener('click', handleSimChannelClick);
+      els.simRivalsBar.addEventListener('click', handleSimRivalsBarClick);
+      els.simRivalsList.addEventListener('click', handleSimRivalsListClick);
+      if (els.simRivalsExtra) els.simRivalsExtra.addEventListener('change', handleSimRivalsExtraChange);
+    }
 
     els.cashForm.addEventListener('input', () => {
       els.cashFormError.textContent = '';
@@ -823,6 +861,7 @@
     renderDashboard();
     renderProducts();
     renderMarketplaces();
+    renderSimChannels();
   }
 
   function renderChrome() {
@@ -2567,6 +2606,471 @@
         Toast.warning('Não foi possível sincronizar', 'Ative o canal e tente novamente.');
       }
     }, 800);
+  }
+
+  /* ---------------------------------------------------------
+     Simulação de lucro por canal
+     --------------------------------------------------------- */
+
+  const SIM_STORAGE_KEY = 'the3dig.simulation';
+  const SIM_TARGET_MARGIN = 20;
+  const SIM_RIVALS_HISTORY_KEY = 'the3dig.simulation.rivals';
+  const SIM_RIVALS_HISTORY_MAX = 20;
+
+  const SIM_RIVAL_SEARCHES = [
+    { id: 'mercadolivre', label: 'Mercado Livre', short: 'ML' },
+    { id: 'shopee', label: 'Shopee', short: 'Shopee' },
+    { id: 'googleshopping', label: 'Google Shopping', short: 'Shopping' },
+    { id: 'amazon', label: 'Amazon', short: 'Amazon' }
+  ];
+
+  let simRivalsHistory = [];
+  let simRivalsRenderedName = null;
+
+  let simState = {
+    channel: 'mercadolivre',
+    name: '',
+    cost: '',
+    price: '',
+    extra: '',
+    commission: '',
+    fixedFee: '',
+    extraTerm: ''
+  };
+
+  function simFeesFor(channelId) {
+    const config = Store.state.marketplaces[channelId];
+    const fees = config && config.fees ? config.fees : {};
+    return {
+      commissionPct: Number(fees.commissionPct) || 0,
+      fixedFee: Number(fees.fixedFee) || 0
+    };
+  }
+
+  function formatFeeInput(value) {
+    return String(Number(value) || 0).replace('.', ',');
+  }
+
+  function renderSimChannels() {
+    if (!els.simChannelBar) return;
+    els.simChannelBar.innerHTML = MARKETPLACES.map((market) => {
+      const fees = simFeesFor(market.id);
+      const active = market.id === simState.channel;
+      return `
+        <button type="button" class="sim-channel-btn${active ? ' is-active' : ''}" data-sim-channel="${market.id}" title="Carregar as taxas configuradas de ${escapeText(market.name)}">
+          ${marketplaceLogo(market, 'compact')}
+          <span class="sim-channel-text">
+            <span class="sim-channel-name">${escapeText(market.name)}</span>
+            <span class="sim-channel-fee">${utils.formatNumber(fees.commissionPct)}% · ${utils.formatMoney(fees.fixedFee)}</span>
+          </span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  function handleSimChannelClick(event) {
+    const button = event.target.closest('[data-sim-channel]');
+    if (!button) return;
+
+    const channelId = button.dataset.simChannel;
+    simState.channel = channelId;
+
+    const fees = simFeesFor(channelId);
+    simState.commission = formatFeeInput(fees.commissionPct);
+    simState.fixedFee = formatFeeInput(fees.fixedFee);
+    els.simCommission.value = simState.commission;
+    els.simFixedFee.value = simState.fixedFee;
+
+    renderSimChannels();
+    saveSimState();
+    recalcSim();
+
+    const market = MARKETPLACES.find((item) => item.id === channelId);
+    if (market && els.simFormHint) {
+      els.simFormHint.textContent = `Taxas de ${market.name} carregadas — edite na hora se precisar.`;
+    }
+  }
+
+  function handleSimInput(event) {
+    const map = {
+      simName: 'name',
+      simCost: 'cost',
+      simPrice: 'price',
+      simExtra: 'extra',
+      simCommission: 'commission',
+      simFixedFee: 'fixedFee'
+    };
+    const key = map[event.target.id];
+    if (!key) return;
+
+    simState[key] = event.target.value;
+    saveSimState();
+    recalcSim();
+  }
+
+  function handleSimKeydown(event) {
+    if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return;
+    // Enter nos campos da simulação não envia o formulário: apenas recalcula e mantém o foco.
+    event.preventDefault();
+    saveSimState();
+    recalcSim();
+  }
+
+  function handleSimFocusout(event) {
+    if (event.target.tagName !== 'INPUT') return;
+    // Ao sair do campo (Tab, clique fora ou Enter) garante custo/embalagem, lucro, margem e selo atualizados.
+    saveSimState();
+    recalcSim();
+  }
+
+  function saveSimState() {
+    try {
+      window.localStorage.setItem(SIM_STORAGE_KEY, JSON.stringify(simState));
+    } catch (error) { /* armazenamento indisponível */ }
+  }
+
+  function loadSimState() {
+    let saved = null;
+    try {
+      saved = JSON.parse(window.localStorage.getItem(SIM_STORAGE_KEY) || 'null');
+    } catch (error) { saved = null; }
+
+    if (saved && typeof saved === 'object') {
+      Object.keys(simState).forEach((key) => {
+        if (typeof saved[key] === 'string') simState[key] = saved[key];
+      });
+    }
+
+    if (!MARKETPLACES.some((market) => market.id === simState.channel)) {
+      simState.channel = 'mercadolivre';
+    }
+
+    if (!simState.commission && !simState.fixedFee) {
+      const fees = simFeesFor(simState.channel);
+      simState.commission = formatFeeInput(fees.commissionPct);
+      simState.fixedFee = formatFeeInput(fees.fixedFee);
+    }
+
+    els.simName.value = simState.name;
+    els.simCost.value = simState.cost;
+    els.simPrice.value = simState.price;
+    els.simExtra.value = simState.extra;
+    els.simCommission.value = simState.commission;
+    els.simFixedFee.value = simState.fixedFee;
+    if (els.simRivalsExtra) els.simRivalsExtra.value = simState.extraTerm || '';
+  }
+
+  function simNumber(value, max) {
+    const parsed = utils.parseMoney(value);
+    if (!Number.isFinite(parsed) || parsed < 0) return 0;
+    return typeof max === 'number' ? Math.min(parsed, max) : parsed;
+  }
+
+  function setSimSeal(marginPct) {
+    const seal = els.simSeal;
+    seal.hidden = false;
+    seal.classList.remove('is-loss', 'is-low', 'is-good');
+    if (marginPct <= 0) {
+      seal.classList.add('is-loss');
+      seal.textContent = 'Prejuízo';
+    } else if (marginPct < 15) {
+      seal.classList.add('is-low');
+      seal.textContent = 'Margem baixa';
+    } else {
+      seal.classList.add('is-good');
+      seal.textContent = 'Vale a pena';
+    }
+  }
+
+  function simBreakevenPrice(totalCost, fixedFee, commissionPct) {
+    const factor = 1 - commissionPct / 100;
+    if (factor <= 0) return '—';
+    return utils.formatMoney(utils.round2((totalCost + fixedFee) / factor));
+  }
+
+  function simTargetPrice(totalCost, fixedFee, commissionPct, marginPct) {
+    const factor = 1 - commissionPct / 100 - marginPct / 100;
+    if (factor <= 0) return '—';
+    return utils.formatMoney(utils.round2((totalCost + fixedFee) / factor));
+  }
+
+  function recalcSim() {
+    const cost = simNumber(simState.cost);
+    const extra = simNumber(simState.extra);
+    const price = simNumber(simState.price);
+    const commissionPct = simNumber(simState.commission, 99.99);
+    const fixedFee = simNumber(simState.fixedFee);
+
+    const totalCost = utils.round2(cost + extra);
+    const commissionValue = price * (commissionPct / 100);
+    const fees = utils.round2(commissionValue + fixedFee);
+    const profit = utils.round2(price - totalCost - fees);
+    const marginPct = price > 0 ? (profit / price) * 100 : null;
+
+    els.simTotalFees.textContent = utils.formatMoney(fees);
+    els.simFeesDetail.textContent = commissionPct > 0
+      ? `comissão ${formatPct(commissionPct)}% (${utils.formatMoney(commissionValue)}) + tarifa ${utils.formatMoney(fixedFee)}`
+      : `tarifa fixa ${utils.formatMoney(fixedFee)}`;
+
+    if (price > 0) {
+      els.simProfit.textContent = utils.formatMoney(profit);
+      els.simProfit.classList.toggle('is-neg', profit < 0);
+      els.simProfit.classList.toggle('is-pos', profit > 0);
+      els.simMargin.textContent = `${formatPct(marginPct)}%`;
+      els.simMarginDetail.textContent = `${utils.formatMoney(profit)} por venda`;
+      setSimSeal(marginPct);
+    } else {
+      els.simProfit.textContent = '—';
+      els.simProfit.classList.remove('is-neg', 'is-pos');
+      els.simMargin.textContent = '—';
+      els.simMarginDetail.textContent = 'informe um preço de venda';
+      els.simSeal.hidden = true;
+    }
+
+    // Empate (0%) e 20% de margem saem assim que existe custo total — preço de venda é opcional.
+    if (totalCost > 0) {
+      els.simBreakeven.textContent = simBreakevenPrice(totalCost, fixedFee, commissionPct);
+      els.simTarget20.textContent = simTargetPrice(totalCost, fixedFee, commissionPct, SIM_TARGET_MARGIN);
+    } else {
+      els.simBreakeven.textContent = '—';
+      els.simTarget20.textContent = '—';
+    }
+
+    const name = simState.name.trim();
+    renderSimRivalsBar();
+    if (els.simRivalsHint) {
+      els.simRivalsHint.textContent = name
+        ? `Abrir a busca por “${name}” em uma aba dedicada (os atalhos reutilizam a mesma aba).`
+        : 'Digite o nome do produto para buscar referências de preço.';
+    }
+  }
+
+  /* ---- Pesquisar concorrência: atalhos + histórico ---- */
+
+  function simRivalUrl(searchId, term, extraTerm) {
+    const suffix = String(extraTerm || '').trim();
+    const fullTerm = suffix ? `${term} ${suffix}` : term;
+    const query = encodeURIComponent(fullTerm);
+    if (searchId === 'shopee') return `https://shopee.com.br/search?keyword=${query}`;
+    if (searchId === 'googleshopping') return `https://www.google.com/search?tbm=shop&q=${query}`;
+    if (searchId === 'amazon') return `https://www.amazon.com.br/s?k=${query}`;
+    // Mercado Livre: formato canônico com hífens; encodeURIComponent como reserva.
+    const slug = String(fullTerm).toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return `https://lista.mercadolivre.com.br/${slug || query}`;
+  }
+
+  function simRivalButtonInner(search) {
+    const market = MARKETPLACES.find((item) => item.id === search.id);
+    if (market) return `${marketplaceLogo(market, 'compact')}<span>${escapeText(search.label)}</span>`;
+    return `<svg class="icon"><use href="#i-search"/></svg><span>${escapeText(search.label)}</span>`;
+  }
+
+  function renderSimRivalsBar() {
+    if (!els.simRivalsBar) return;
+    const name = simState.name.trim();
+    if (name === simRivalsRenderedName) return;
+    simRivalsRenderedName = name;
+
+    // Com nome preenchido os atalhos viram âncoras target="the3dig_pesquisa" rel="noopener":
+    // todas reaproveitam a mesma aba de pesquisa e a abertura é nativa do navegador,
+    // sem risco de bloqueio de popup.
+    const quick = SIM_RIVAL_SEARCHES.map((search) => (
+      name
+        ? `<a class="btn btn-soft" data-sim-search="${search.id}" href="${escapeText(simRivalUrl(search.id, name, simState.extraTerm))}" target="the3dig_pesquisa" rel="noopener" title="Abrir a busca por “${escapeText(name)}” no ${escapeText(search.label)}">${simRivalButtonInner(search)}</a>`
+        : `<button type="button" class="btn btn-soft" data-sim-search="${search.id}" disabled title="Digite o nome do produto primeiro">${simRivalButtonInner(search)}</button>`
+    )).join('');
+
+    els.simRivalsBar.innerHTML = `
+      ${quick}
+      <button type="button" class="btn btn-primary" data-rivals-add${name ? '' : ' disabled'} title="Adicionar este produto à lista de concorrência">
+        <svg class="icon"><use href="#i-plus"/></svg>
+        <span>Adicionar à lista</span>
+      </button>
+    `;
+  }
+
+  function handleSimRivalsBarClick(event) {
+    if (event.target.closest('[data-rivals-add]')) {
+      addSimRivalsEntry(true);
+      return;
+    }
+    // A busca abre pela âncora (target="the3dig_pesquisa"); aqui só registramos o histórico.
+    if (event.target.closest('a[data-sim-search]')) addSimRivalsEntry(false);
+  }
+
+  function handleSimRivalsExtraChange() {
+    if (!els.simRivalsExtra) return;
+    simState.extraTerm = els.simRivalsExtra.value;
+    saveSimState();
+    // Re-renderiza atalhos e histórico para as URLs saírem com o termo extra.
+    simRivalsRenderedName = null;
+    renderSimRivalsBar();
+    renderSimRivalsHistory();
+  }
+
+  function loadSimRivalsHistory() {
+    let saved = null;
+    try {
+      saved = JSON.parse(window.localStorage.getItem(SIM_RIVALS_HISTORY_KEY) || 'null');
+    } catch (error) { saved = null; }
+
+    if (!Array.isArray(saved)) return;
+    simRivalsHistory = saved
+      .filter((item) => item && typeof item === 'object' && typeof item.name === 'string' && item.name.trim())
+      .slice(0, SIM_RIVALS_HISTORY_MAX)
+      .map((item) => ({
+        name: String(item.name).trim().slice(0, 120),
+        cost: Number(item.cost) || 0,
+        extra: Number(item.extra) || 0,
+        channel: MARKETPLACES.some((market) => market.id === item.channel) ? item.channel : 'mercadolivre',
+        commission: Number(item.commission) || 0,
+        fixedFee: Number(item.fixedFee) || 0
+      }));
+  }
+
+  function saveSimRivalsHistory() {
+    try {
+      window.localStorage.setItem(SIM_RIVALS_HISTORY_KEY, JSON.stringify(simRivalsHistory));
+    } catch (error) { /* armazenamento indisponível */ }
+  }
+
+  function addSimRivalsEntry(notify) {
+    const name = simState.name.trim();
+    if (!name) {
+      Toast.warning('Nome do produto', 'Digite o nome do produto para pesquisar a concorrência.');
+      return;
+    }
+
+    const entry = {
+      name: name.slice(0, 120),
+      cost: simNumber(simState.cost),
+      extra: simNumber(simState.extra),
+      channel: simState.channel,
+      commission: simNumber(simState.commission, 99.99),
+      fixedFee: simNumber(simState.fixedFee)
+    };
+    const key = entry.name.toLocaleLowerCase('pt-BR');
+    simRivalsHistory = simRivalsHistory.filter((item) => item.key !== key);
+    simRivalsHistory.unshift({ ...entry, key });
+    if (simRivalsHistory.length > SIM_RIVALS_HISTORY_MAX) {
+      simRivalsHistory.length = SIM_RIVALS_HISTORY_MAX;
+    }
+
+    saveSimRivalsHistory();
+    renderSimRivalsHistory();
+    if (notify) {
+      Toast.success('Produto na lista', `“${entry.name}” salvo na pesquisa de concorrência.`, 3500);
+    }
+  }
+
+  function simRivalTargetPrice(entry) {
+    const totalCost = utils.round2((Number(entry.cost) || 0) + (Number(entry.extra) || 0));
+    if (totalCost <= 0) return '—';
+    return simTargetPrice(totalCost, Number(entry.fixedFee) || 0, Number(entry.commission) || 0, SIM_TARGET_MARGIN);
+  }
+
+  function simRivalsRowHtml(entry, index) {
+    const market = MARKETPLACES.find((item) => item.id === entry.channel);
+    const links = SIM_RIVAL_SEARCHES.map((search) => (
+      `<a class="sim-rival-link" data-sim-search="${search.id}" href="${escapeText(simRivalUrl(search.id, entry.name, simState.extraTerm))}" target="the3dig_pesquisa" rel="noopener" title="Reabrir a busca no ${escapeText(search.label)}">${escapeText(search.short)}</a>`
+    )).join('');
+    return `
+      <li class="sim-rival-row">
+        <button type="button" class="sim-rival-load" data-rivals-load="${index}" title="Carregar “${escapeText(entry.name)}” na simulação">
+          <strong>${escapeText(entry.name)}</strong>
+        </button>
+        <span class="sim-rival-field"><em>Custo</em><strong>${utils.formatMoney(entry.cost)}</strong></span>
+        <span class="sim-rival-field"><em>Canal</em><strong>${market ? escapeText(market.name) : '—'}</strong></span>
+        <span class="sim-rival-field is-target"><em>Preço 20%</em><strong>${simRivalTargetPrice(entry)}</strong></span>
+        <span class="sim-rival-links">${links}</span>
+        <button type="button" class="sim-rival-remove" data-rivals-remove="${index}" aria-label="Remover ${escapeText(entry.name)} da lista" title="Remover da lista">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </li>
+    `;
+  }
+
+  function renderSimRivalsHistory() {
+    const list = els.simRivalsList;
+    if (!list) return;
+    if (!simRivalsHistory.length) {
+      list.hidden = true;
+      list.innerHTML = '';
+      return;
+    }
+
+    list.hidden = false;
+    list.innerHTML = `
+      <div class="sim-rivals-list-head">
+        <span>Produtos na lista (${simRivalsHistory.length}) — clique no nome para carregar na simulação</span>
+        <button type="button" class="sim-rivals-clear" data-rivals-clear>Limpar lista</button>
+      </div>
+      <ul class="sim-rivals-rows">
+        ${simRivalsHistory.map((entry, index) => simRivalsRowHtml(entry, index)).join('')}
+      </ul>
+    `;
+  }
+
+  function handleSimRivalsListClick(event) {
+    const removeBtn = event.target.closest('[data-rivals-remove]');
+    if (removeBtn) {
+      const index = Number(removeBtn.dataset.rivalsRemove);
+      if (!Number.isInteger(index) || !simRivalsHistory[index]) return;
+      simRivalsHistory.splice(index, 1);
+      saveSimRivalsHistory();
+      renderSimRivalsHistory();
+      return;
+    }
+
+    if (event.target.closest('[data-rivals-clear]')) {
+      simRivalsHistory = [];
+      saveSimRivalsHistory();
+      renderSimRivalsHistory();
+      return;
+    }
+
+    const loadBtn = event.target.closest('[data-rivals-load]');
+    if (loadBtn) {
+      const entry = simRivalsHistory[Number(loadBtn.dataset.rivalsLoad)];
+      if (entry) loadSimRivalEntry(entry);
+    }
+  }
+
+  function loadSimRivalEntry(entry) {
+    simState.name = entry.name;
+    simState.cost = entry.cost > 0 ? formatFeeInput(entry.cost) : '';
+    simState.extra = entry.extra > 0 ? formatFeeInput(entry.extra) : '';
+    simState.price = '';
+    if (MARKETPLACES.some((market) => market.id === entry.channel)) {
+      simState.channel = entry.channel;
+      const fees = simFeesFor(entry.channel);
+      simState.commission = entry.commission > 0 ? formatFeeInput(entry.commission) : formatFeeInput(fees.commissionPct);
+      simState.fixedFee = entry.fixedFee > 0 ? formatFeeInput(entry.fixedFee) : formatFeeInput(fees.fixedFee);
+    }
+
+    els.simName.value = simState.name;
+    els.simCost.value = simState.cost;
+    els.simPrice.value = '';
+    els.simExtra.value = simState.extra;
+    els.simCommission.value = simState.commission;
+    els.simFixedFee.value = simState.fixedFee;
+
+    renderSimChannels();
+    saveSimState();
+    recalcSim();
+  }
+
+  function initSimulation() {
+    if (!els.simForm) return;
+    loadSimState();
+    loadSimRivalsHistory();
+    renderSimChannels();
+    renderSimRivalsHistory();
+    recalcSim();
   }
 
   init();

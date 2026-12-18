@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.31">
+  <link rel="manifest" href="manifest.webmanifest?v=2.0.36">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.31">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.0.36">
 </head>
 <body class="auth-pending">
 
@@ -97,6 +97,10 @@
           <svg class="icon"><use href="#i-store"/></svg>
           <span>Marketplaces</span>
         </button>
+        <button type="button" class="nav-item" data-nav="simulation">
+          <svg class="icon"><use href="#i-sliders"/></svg>
+          <span>Simulação</span>
+        </button>
         <button type="button" class="nav-item" data-nav="cash">
           <svg class="icon"><use href="#i-chart"/></svg>
           <span>Caixa</span>
@@ -113,7 +117,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.31 · Anexo de nota fiscal</p>
+      <p class="sidebar-version">v2.0.34 · Simulação de lucro</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -356,6 +360,135 @@
 
           <section class="card cash-card" id="cashCard">
             <div class="cash-body" id="cashBody"></div>
+          </section>
+        </section>
+
+        <!-- ================= SIMULAÇÃO ================= -->
+        <section class="view" data-view="simulation">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Precificação</p>
+              <h1>Simulação</h1>
+              <p class="page-sub">Calcule taxas, lucro e margem antes de anunciar — com as taxas já configuradas na aba Marketplaces.</p>
+            </div>
+            <div class="head-actions">
+              <span class="secure-chip">
+                <svg class="icon"><use href="#i-percent"/></svg>
+                Taxas sincronizadas com os canais
+              </span>
+            </div>
+          </div>
+
+          <div class="sim-channel-bar" id="simChannelBar" role="group" aria-label="Selecionar canal"></div>
+
+          <div class="sim-grid">
+            <form class="card sim-card" id="simForm" novalidate autocomplete="off">
+              <header class="card-head">
+                <div class="card-title">
+                  <span class="card-icon indigo"><svg class="icon"><use href="#i-sliders"/></svg></span>
+                  <div>
+                    <h2>Dados do produto</h2>
+                    <p id="simFormHint">Resultados em tempo real: o custo já mostra o preço para empatar e o de 20%.</p>
+                  </div>
+                </div>
+              </header>
+
+              <div class="sim-fields">
+                <label class="field sim-field-wide">
+                  <span>Nome do produto</span>
+                  <input type="text" id="simName" maxlength="120" placeholder="Ex: Fone Bluetooth Pulse" spellcheck="false">
+                </label>
+                <label class="field">
+                  <span>Custo no fornecedor (R$)</span>
+                  <input type="text" id="simCost" inputmode="decimal" placeholder="0,00" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span>Preço de venda desejado (R$)</span>
+                  <input type="text" id="simPrice" inputmode="decimal" placeholder="0,00" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span>Embalagem / outros extras (R$) <em>(opcional)</em></span>
+                  <input type="text" id="simExtra" inputmode="decimal" placeholder="0,00" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span>Comissão (%)</span>
+                  <input type="text" id="simCommission" inputmode="decimal" placeholder="Ex: 14" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span>Tarifa fixa (R$)</span>
+                  <input type="text" id="simFixedFee" inputmode="decimal" placeholder="Ex: 6,50" autocomplete="off">
+                </label>
+              </div>
+              <p class="form-hint">Taxas sugeridas pelo canal escolhido — edite na hora se a negociação for diferente.</p>
+            </form>
+
+            <section class="card sim-card sim-viability" id="simResultCard">
+              <header class="card-head">
+                <div class="card-title">
+                  <span class="card-icon green"><svg class="icon"><use href="#i-percent"/></svg></span>
+                  <div>
+                    <h2>Card de viabilidade</h2>
+                    <p>Margem sobre o preço de venda</p>
+                  </div>
+                </div>
+                <span class="sim-seal" id="simSeal" hidden>—</span>
+              </header>
+
+              <div class="sim-metrics">
+                <div class="sim-metric">
+                  <span>Total de taxas</span>
+                  <strong id="simTotalFees">R$ 0,00</strong>
+                  <em id="simFeesDetail">comissão + tarifa</em>
+                </div>
+                <div class="sim-hero-row">
+                  <div class="sim-metric is-hero">
+                    <span>Lucro líquido</span>
+                    <strong id="simProfit">R$ 0,00</strong>
+                    <em>preço − custo total − taxas</em>
+                  </div>
+                  <div class="sim-metric is-hero">
+                    <span>Margem</span>
+                    <strong id="simMargin">0,0%</strong>
+                    <em id="simMarginDetail">informe um preço de venda</em>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sim-suggestions">
+                <div class="sim-suggestion">
+                  <span>Empatar (margem 0%)</span>
+                  <strong id="simBreakeven">—</strong>
+                </div>
+                <div class="sim-suggestion">
+                  <span>Preço para 20% de margem</span>
+                  <strong id="simTarget20">—</strong>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="card sim-card sim-rivals-card">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon blue"><svg class="icon"><use href="#i-search"/></svg></span>
+                <div>
+                  <h2>Pesquisar concorrência</h2>
+                  <p id="simRivalsHint">Digite o nome do produto para buscar referências de preço.</p>
+                </div>
+              </div>
+              <div class="sim-rivals-tools">
+                <label class="sim-rivals-extra" for="simRivalsExtra" title="Termo extra na busca — ex.: atacado ou caixa">
+                  <span>Extra</span>
+                  <select id="simRivalsExtra" autocomplete="off">
+                    <option value="">—</option>
+                    <option value="atacado">atacado</option>
+                    <option value="caixa">caixa</option>
+                  </select>
+                </label>
+                <div class="sim-rivals" id="simRivalsBar"></div>
+              </div>
+            </header>
+            <div class="sim-rivals-list" id="simRivalsList" hidden></div>
           </section>
         </section>
       </main>
@@ -787,17 +920,17 @@
   </noscript>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.31"></script>
-  <script src="assets/js/importer.js?v=2.0.31"></script>
-  <script src="assets/js/ui.js?v=2.0.31"></script>
-  <script src="assets/js/auth.js?v=2.0.31"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.31"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.31"></script>
-  <script src="assets/js/app.js?v=2.0.31"></script>
+  <script src="assets/js/store.js?v=2.0.36"></script>
+  <script src="assets/js/importer.js?v=2.0.36"></script>
+  <script src="assets/js/ui.js?v=2.0.36"></script>
+  <script src="assets/js/auth.js?v=2.0.36"></script>
+  <script src="assets/js/supabase-sync.js?v=2.0.36"></script>
+  <script src="assets/js/catalog-mercadolivre.js?v=2.0.36"></script>
+  <script src="assets/js/app.js?v=2.0.36"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.31', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.0.36', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
