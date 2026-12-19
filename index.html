@@ -11,30 +11,43 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.0.36">
+  <link rel="manifest" href="manifest.webmanifest?v=2.1.0">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.0.36">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.1.0">
 </head>
 <body class="auth-pending">
 
-  <!-- ================= ACESSO POR SENHA ================= -->
+  <!-- ================= LOGIN (Supabase Auth) ================= -->
   <div class="auth-gate" id="authGate" hidden>
     <form class="auth-card" id="authForm" autocomplete="on">
       <span class="brand-mark auth-mark"><svg class="icon"><use href="#i-lock"/></svg></span>
       <h1>The3dig ERP</h1>
-      <p class="auth-sub">Acesso restrito à operação.</p>
-      <label class="field">
-        <span>Senha de acesso</span>
-        <input type="password" id="authPassword" maxlength="128" autocomplete="current-password" placeholder="Digite sua senha" required>
-      </label>
+      <p class="auth-sub" id="authSub">Acesso restrito à operação.</p>
+      <div id="authLoginFields">
+        <label class="field">
+          <span>E-mail</span>
+          <input type="email" id="authEmail" maxlength="200" autocomplete="username" placeholder="voce@exemplo.com">
+        </label>
+        <label class="field">
+          <span>Senha</span>
+          <input type="password" id="authPassword" maxlength="128" autocomplete="current-password" placeholder="Sua senha">
+        </label>
+      </div>
+      <div id="authRecoverFields" hidden>
+        <label class="field">
+          <span>Nova senha</span>
+          <input type="password" id="authNewPassword" maxlength="128" autocomplete="new-password" placeholder="Mínimo 8 caracteres">
+        </label>
+      </div>
       <p class="auth-error" id="authError" hidden></p>
       <button type="submit" class="btn btn-primary auth-submit">
         <svg class="icon"><use href="#i-lock"/></svg>
-        Entrar
+        <span id="authSubmitLabel">Entrar</span>
       </button>
+      <button type="button" class="btn btn-ghost btn-sm auth-forgot" id="authForgotBtn">Esqueci minha senha</button>
     </form>
   </div>
 
@@ -117,7 +130,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.0.34 · Simulação de lucro</p>
+      <p class="sidebar-version">v2.1.0 · Login seguro + Mercado Livre</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -603,46 +616,19 @@
           Taxas usadas nas integrações oficiais por API. Os preços e taxas por canal do catálogo são editados na tela do produto, aba Precificação.
         </p>
         <div class="modal-divider"></div>
-        <p class="modal-section-label">Credenciais da API <em>(opcional)</em></p>
-
-        <div class="field-row">
-          <label class="field">
-            <span>Apelido da conta</span>
-            <input type="text" id="marketAccount" maxlength="60" placeholder="Ex: Loja Principal" autocomplete="off">
-          </label>
-          <label class="field">
-            <span>Ambiente</span>
-            <select id="marketEnvironment">
-              <option value="production">Produção</option>
-              <option value="sandbox">Sandbox (testes)</option>
-            </select>
-          </label>
-        </div>
-        <div class="field-row">
-          <label class="field">
-            <span>Client ID</span>
-            <input type="text" id="marketClientId" class="mono" maxlength="120" placeholder="App ID / Client ID" autocomplete="off" spellcheck="false">
-          </label>
-          <label class="field">
-            <span>Client Secret</span>
-            <input type="password" id="marketClientSecret" class="mono" maxlength="200" placeholder="••••••••••••" autocomplete="new-password">
-          </label>
-        </div>
-        <label class="field">
-          <span>Access Token <em>(opcional nesta etapa)</em></span>
-          <input type="password" id="marketAccessToken" class="mono" maxlength="500" placeholder="Cole aqui o token de acesso quando tiver" autocomplete="new-password">
-        </label>
+        <p class="modal-section-label">Conexão oficial por API</p>
+        <div class="market-connect" id="marketConnectBox"></div>
         <div class="security-note">
           <svg class="icon"><use href="#i-lock"/></svg>
-          <p>Nada é enviado para a internet. As chaves ficam no LocalStorage deste navegador — evite usar em computador compartilhado.</p>
+          <p>A conexão é feita no site oficial do canal. As chaves e tokens ficam guardados só no servidor (Supabase), nunca neste navegador.</p>
         </div>
         <p class="form-error" id="marketFormError" role="alert"></p>
       </div>
       <footer class="modal-foot">
-        <button type="button" class="btn btn-danger-ghost" id="clearMarketBtn" hidden>Limpar chaves</button>
+        <button type="button" class="btn btn-danger-ghost" id="clearMarketBtn" hidden>Desconectar</button>
         <span class="spacer"></span>
         <button type="button" class="btn btn-ghost" data-close-dialog="marketDialog">Cancelar</button>
-        <button type="submit" class="btn btn-primary">Salvar configurações</button>
+        <button type="submit" class="btn btn-primary">Salvar taxas</button>
       </footer>
     </form>
   </dialog>
@@ -840,17 +826,8 @@
         </button>
 
         <div class="modal-divider"></div>
-        <p class="modal-section-label">Banco central Supabase <em>(recomendado)</em></p>
-        <div class="field-row">
-          <label class="field">
-            <span>Project URL</span>
-            <input type="text" id="supabaseUrl" maxlength="500" placeholder="https://xxxxx.supabase.co" autocomplete="off" spellcheck="false">
-          </label>
-          <label class="field">
-            <span>Anon / Publishable key</span>
-            <input type="password" id="supabaseAnonKey" maxlength="2000" placeholder="eyJ..." autocomplete="off" spellcheck="false">
-          </label>
-        </div>
+        <p class="modal-section-label">Banco central Supabase</p>
+        <p class="form-hint">Conectado como <strong data-auth-email>—</strong>. Os dados só podem ser lidos e gravados por usuários liberados no banco.</p>
         <div class="supabase-actions">
           <button type="button" class="btn btn-soft btn-sm" id="testSupabaseBtn">
             Testar conexão
@@ -864,7 +841,7 @@
         </div>
 
         <div class="modal-divider"></div>
-        <p class="modal-section-label">Segurança <em>(senha de acesso)</em></p>
+        <p class="modal-section-label">Segurança <em>(senha do seu usuário)</em></p>
         <div class="field-row">
           <label class="field">
             <span>Senha atual</span>
@@ -872,7 +849,7 @@
           </label>
           <label class="field">
             <span>Nova senha</span>
-            <input type="password" id="newPassword" maxlength="128" autocomplete="new-password" placeholder="Mínimo 4 caracteres">
+            <input type="password" id="newPassword" maxlength="128" autocomplete="new-password" placeholder="Mínimo 8 caracteres">
           </label>
         </div>
         <button type="button" class="btn btn-soft btn-sm" id="changePasswordBtn">
@@ -906,7 +883,7 @@
     </div>
 
     <footer class="modal-foot">
-      <span class="foot-note">Nada é enviado para a internet.</span>
+      <span class="foot-note">Os dados ficam no seu banco Supabase protegido por login.</span>
       <span class="spacer"></span>
       <button type="button" class="btn btn-ghost" data-close-dialog="importDialog">Fechar</button>
     </footer>
@@ -919,18 +896,19 @@
     <p class="noscript">Este sistema precisa de JavaScript ativado para funcionar.</p>
   </noscript>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="assets/js/store.js?v=2.0.36"></script>
-  <script src="assets/js/importer.js?v=2.0.36"></script>
-  <script src="assets/js/ui.js?v=2.0.36"></script>
-  <script src="assets/js/auth.js?v=2.0.36"></script>
-  <script src="assets/js/supabase-sync.js?v=2.0.36"></script>
-  <script src="assets/js/catalog-mercadolivre.js?v=2.0.36"></script>
-  <script src="assets/js/app.js?v=2.0.36"></script>
+  <script src="assets/vendor/supabase-2.120.1.min.js"></script>
+  <script src="assets/js/config.js?v=2.1.0"></script>
+  <script src="assets/js/store.js?v=2.1.0"></script>
+  <script src="assets/js/importer.js?v=2.1.0"></script>
+  <script src="assets/js/ui.js?v=2.1.0"></script>
+  <script src="assets/js/auth.js?v=2.1.0"></script>
+  <script src="assets/js/supabase-sync.js?v=2.1.0"></script>
+  <script src="assets/js/integrations.js?v=2.1.0"></script>
+  <script src="assets/js/app.js?v=2.1.0"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.0.36', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.1.0', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>

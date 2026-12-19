@@ -218,11 +218,7 @@
     els.marketDialogTitle = $('#marketDialogTitle');
     els.marketDialogSub = $('#marketDialogSub');
     els.marketId = $('#marketId');
-    els.marketAccount = $('#marketAccount');
-    els.marketEnvironment = $('#marketEnvironment');
-    els.marketClientId = $('#marketClientId');
-    els.marketClientSecret = $('#marketClientSecret');
-    els.marketAccessToken = $('#marketAccessToken');
+    els.marketConnectBox = $('#marketConnectBox');
     els.marketCommission = $('#marketCommission');
     els.marketFixedFee = $('#marketFixedFee');
     els.marketFormError = $('#marketFormError');
@@ -243,8 +239,6 @@
     els.importSheetHint = $('#importSheetHint');
     els.importSheetError = $('#importSheetError');
     els.chooseBackupBtn = $('#chooseBackupBtn');
-    els.supabaseUrl = $('#supabaseUrl');
-    els.supabaseAnonKey = $('#supabaseAnonKey');
     els.testSupabaseBtn = $('#testSupabaseBtn');
     els.pushSupabaseBtn = $('#pushSupabaseBtn');
     els.pullSupabaseBtn = $('#pullSupabaseBtn');
@@ -252,22 +246,6 @@
     els.saveSheetSyncBtn = $('#saveSheetSyncBtn');
     els.clearDemoBtn = $('#clearDemoBtn');
     els.demoZoneText = $('#demoZoneText');
-  }
-
-  function bootstrapInitialCatalog() {
-    if (window.ERP.SupabaseSync?.config()) return false;
-    if (!Array.isArray(window.THE3DIG_INITIAL_CATALOG)) return false;
-    if (!Store.state || !Store.state.products.length) return false;
-    if (Store.hasDemoData() !== Store.state.products.length) return false;
-
-    Store.clearDemoData();
-    const imported = Store.importProducts(window.THE3DIG_INITIAL_CATALOG, { mode: 'replace' });
-    Store.saveMarketplace('mercadolivre', {
-      credentials: Store.state.marketplaces.mercadolivre.credentials,
-      fees: { commissionPct: 12.5, fixedFee: 6.85 }
-    });
-
-    return imported.ok;
   }
 
   function handleAppUpdate() {
@@ -288,7 +266,6 @@
   function init() {
     Store.load();
     loadProductSort();
-    const bootstrapped = bootstrapInitialCatalog();
     cacheElements();
     populateImportChannelSelect();
     populateCashChannelSelect();
@@ -301,31 +278,9 @@
     navigate(viewFromHash(), { replaceHash: true });
     renderAll();
 
-    if (window.ERP.SupabaseSync?.config()) {
-      window.ERP.SupabaseSync.autoPull().then((result) => {
-        markSyncChip(result.ok);
-        if (result.ok) {
-          renderAll();
-        }
-      });
-
-      window.ERP.SupabaseSync.startRealtime((table) => {
-        if (table === 'products') {
-          window.ERP.SupabaseSync.autoPull().then((result) => {
-            markSyncChip(result.ok);
-            if (result.ok) renderAll();
-          });
-        } else {
-          renderAll();
-        }
-      });
-    }
-
-    if (bootstrapped) {
-      Toast.success(
-        'Catálogo real carregado',
-        '46 produtos da aba Mercado Livre substituíram os dados fictícios da v1.0.'
-      );
+    // Sincronização só começa depois do login (o banco exige usuário autenticado).
+    if (window.ERP.Auth) {
+      window.ERP.Auth.ready.then(startCloudSync);
     }
 
     if ('serviceWorker' in navigator) {
@@ -346,9 +301,12 @@
         });
       });
 
+      // Só recarrega em ATUALIZAÇÃO. Na primeira instalação o recarregamento
+      // apagava o que estava sendo digitado (ex.: tela de login).
+      const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (els.updateAppBtn) els.updateAppBtn.hidden = true;
-        window.location.reload();
+        if (hadController) window.location.reload();
       });
     }
 
@@ -380,12 +338,7 @@
           if (registration) registration.update().catch(() => {});
         });
       }
-      if (window.ERP.SupabaseSync?.config()) {
-        window.ERP.SupabaseSync.autoPull().then((result) => {
-          markSyncChip(result.ok);
-          if (result.ok) renderAll();
-        });
-      }
+      if (cloudStarted) runAutoPull();
       if (currentView === 'dashboard') {
         renderChrome();
         renderDashboard();
@@ -393,8 +346,34 @@
     }, 60000);
   }
 
+  let cloudStarted = false;
+  let realtimeTimer = null;
+
+  function runAutoPull() {
+    return window.ERP.SupabaseSync.autoPull().then((result) => {
+      markSyncChip(result.ok);
+      if (result.ok && !result.skipped) renderAll();
+      if (result.conflict) {
+        Toast.warning('Conflito resolvido', 'Uma alteração local conflitava com o banco (ex.: SKU repetido). Mantivemos a versão do banco.', 8000);
+      }
+      return result;
+    });
+  }
+
+  function startCloudSync() {
+    if (cloudStarted || !window.ERP.SupabaseSync?.config()) return;
+    cloudStarted = true;
+    runAutoPull();
+    window.ERP.SupabaseSync.startRealtime(() => {
+      // Agrupa rajadas de eventos (ex.: importação) em uma única leitura.
+      if (realtimeTimer) window.clearTimeout(realtimeTimer);
+      realtimeTimer = window.setTimeout(runAutoPull, 900);
+    });
+    if (window.ERP.Integrations) window.ERP.Integrations.handleReturn();
+  }
+
   function viewFromHash() {
-    const raw = String(location.hash || '').replace(/^#\/?/, '').trim().toLowerCase();
+    const raw = String(location.hash || '').replace(/^#\/?/, '').split(/[?&]/)[0].trim().toLowerCase();
     return VIEW_BY_HASH[raw] || 'dashboard';
   }
 
@@ -548,6 +527,25 @@
       activeChannelFilter = nav.dataset.channelFilter || null;
       navigate(nav.dataset.nav);
       if (activeChannelFilter) renderProducts();
+      return;
+    }
+
+    const receiptLink = target.closest('[data-receipt]');
+    if (receiptLink) {
+      event.preventDefault();
+      openReceipt(receiptLink.dataset.receipt);
+      return;
+    }
+
+    const marketConnect = target.closest('[data-market-connect]');
+    if (marketConnect) {
+      handleMarketConnect(marketConnect.dataset.marketConnect, marketConnect);
+      return;
+    }
+
+    const marketPush = target.closest('[data-market-push]');
+    if (marketPush) {
+      handleMarketPush(marketPush.dataset.marketPush, marketPush.dataset.pushPrices === '1', marketPush);
       return;
     }
 
@@ -847,7 +845,7 @@
   }
 
   function queueAutoSync() {
-    if (!window.ERP.SupabaseSync?.config()) return;
+    if (!cloudStarted) return;
     if (autoSyncTimer) window.clearTimeout(autoSyncTimer);
     autoSyncTimer = window.setTimeout(() => {
       window.ERP.SupabaseSync.autoPush().then((result) => markSyncChip(result.ok));
@@ -930,7 +928,7 @@
         <span class="cash-amount ${isIn ? 'in' : 'out'}">${sign} ${utils.formatMoney(entry.amount)}</span>
         <div class="cash-actions">
           ${pending ? `<button type="button" class="icon-btn" data-cash-realize="${utils.escapeHtml(entry.id)}" title="${isIn ? 'Marcar como recebido' : 'Marcar como pago'}" aria-label="${isIn ? 'Marcar como recebido' : 'Marcar como pago'}"><svg class="icon"><use href="#i-check"/></svg></button>` : ''}
-          ${entry.receiptUrl ? `<a class="icon-btn" href="${utils.escapeHtml(entry.receiptUrl)}" target="_blank" rel="noopener" title="Abrir anexo${entry.receiptName ? `: ${utils.escapeHtml(entry.receiptName)}` : ''}" aria-label="Abrir anexo de ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-link"/></svg></a>` : ''}
+          ${entry.receiptUrl ? `<a class="icon-btn" href="#" data-receipt="${utils.escapeHtml(entry.receiptUrl)}" title="Abrir anexo${entry.receiptName ? `: ${utils.escapeHtml(entry.receiptName)}` : ''}" aria-label="Abrir anexo de ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-link"/></svg></a>` : ''}
           <button type="button" class="icon-btn" data-cash-edit="${utils.escapeHtml(entry.id)}" title="Editar lançamento" aria-label="Editar ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-pencil"/></svg></button>
           <button type="button" class="icon-btn danger" data-cash-delete="${utils.escapeHtml(entry.id)}" title="Excluir lançamento" aria-label="Excluir ${utils.escapeHtml(entry.description)}"><svg class="icon"><use href="#i-trash"/></svg></button>
         </div>
@@ -1838,19 +1836,22 @@
   }
 
   function saveSupabaseConfig() {
-    const url = els.supabaseUrl.value.trim().replace(/\/$/, '');
-    const key = els.supabaseAnonKey.value.trim();
-    if (url && !/^https:\/\/[^\s]+\.supabase\.co$/i.test(url)) {
-      Toast.warning('URL inválida', 'Use a Project URL no formato https://xxxxx.supabase.co');
-      els.supabaseUrl.focus();
-      return false;
-    }
-    if ((url && !key) || (!url && key)) {
-      Toast.warning('Configuração incompleta', 'Informe a Project URL e a anon/publishable key juntas.');
-      return false;
-    }
-    Store.setSupabaseConfig(url, key);
     return true;
+  }
+
+  function openReceipt(value) {
+    const popup = window.open('', '_blank');
+    if (popup) popup.opener = null;
+    window.ERP.SupabaseSync.receiptSignedUrl(value)
+      .then((url) => {
+        if (!url) throw new Error('Anexo não encontrado.');
+        if (popup) popup.location.href = url;
+        else window.location.href = url;
+      })
+      .catch((error) => {
+        if (popup) popup.close();
+        Toast.danger('Não foi possível abrir o anexo', error.message || 'Tente novamente.', 7000);
+      });
   }
 
   async function handleTestSupabase() {
@@ -1884,7 +1885,7 @@
   async function handlePullSupabase() {
     if (!saveSupabaseConfig()) return;
     const confirmed = window.confirm(
-      'Buscar os produtos do Supabase e substituir o catálogo local?\n\nProdutos cadastrados no ERP que não existem no banco serão removidos do catálogo local.'
+      'Buscar tudo do Supabase e substituir os dados deste aparelho?\n\nAlterações locais ainda não enviadas serão perdidas.'
     );
     if (!confirmed) return;
 
@@ -1954,10 +1955,6 @@
     pendingSheetKind = 'catalog';
     if (els.sheetSyncUrl) {
       els.sheetSyncUrl.value = Store.state.settings.sheetSyncUrl || '';
-    }
-    if (els.supabaseUrl) {
-      els.supabaseUrl.value = Store.state.settings.supabaseUrl || '';
-      els.supabaseAnonKey.value = Store.state.settings.supabaseAnonKey || '';
     }
     els.sheetPaste.value = '';
     els.sheetFileName.textContent = '';
@@ -2238,7 +2235,7 @@
       els.cashNote.value = entry.note || '';
       if (entry.receiptUrl && els.cashReceiptCurrent) {
         els.cashReceiptCurrent.hidden = false;
-        els.cashReceiptCurrent.innerHTML = `Anexo atual: <a href="${utils.escapeHtml(entry.receiptUrl)}" target="_blank" rel="noopener">${utils.escapeHtml(entry.receiptName || 'abrir anexo')}</a> — escolher um arquivo novo acima substitui.`;
+        els.cashReceiptCurrent.innerHTML = `Anexo atual: <a href="#" data-receipt="${utils.escapeHtml(entry.receiptUrl)}">${utils.escapeHtml(entry.receiptName || 'abrir anexo')}</a> — escolher um arquivo novo acima substitui.`;
       }
       els.cashDialogTitle.textContent = 'Editar lançamento';
     } else {
@@ -2357,29 +2354,48 @@
     Toast.info('Lançamento excluído', `${entry.description} saiu do caixa.`);
   }
 
+  function marketSyncLabel(config) {
+    if (!config.lastSync) return 'Nunca';
+    return utils.dateKey(config.lastSync) === utils.dateKey(new Date())
+      ? `Hoje, ${utils.formatTime(config.lastSync)}`
+      : utils.formatDateTime(config.lastSync);
+  }
+
   function renderMarketplaces() {
     const connected = Store.connectedCount();
+    const Integrations = window.ERP.Integrations;
     els.marketSummary.textContent = `${connected} de ${MARKETPLACES.length} canais conectados via API.`;
 
     els.marketGrid.innerHTML = MARKETPLACES.map((market) => {
       const config = Store.state.marketplaces[market.id];
       const status = Store.marketplaceStatus(market.id);
-      const credentials = config.credentials;
       const fees = config.fees || { commissionPct: 0, fixedFee: 0 };
+      const supported = Integrations ? Integrations.isSupported(market.id) : false;
+      const connectedNow = config.apiConnected === true;
+      const account = config.credentials.account
+        ? utils.escapeHtml(config.credentials.account)
+        : (connectedNow ? 'Conta conectada' : 'Não conectada');
+      const listings = Integrations ? Integrations.listingStats(market.id) : null;
+      const listingsText = listings && listings.total
+        ? `${listings.linked} de ${listings.total} ligados por SKU`
+        : (connectedNow ? 'Sincronize para ver' : '—');
 
-      const maskedId = credentials.clientId
-        ? `•••• ${utils.escapeHtml(credentials.clientId.slice(-4))}`
-        : 'Não informado';
-      const account = credentials.account
-        ? utils.escapeHtml(credentials.account)
-        : 'Sem apelido';
-      const environment = credentials.environment === 'sandbox' ? 'Sandbox' : 'Produção';
-      const lastSync = config.lastSync
-        ? (utils.dateKey(config.lastSync) === utils.dateKey(new Date())
-            ? `Hoje, ${utils.formatTime(config.lastSync)}`
-            : utils.formatDateTime(config.lastSync))
-        : 'Nunca';
-      const connectedNow = status.key === 'connected';
+      let primary;
+      if (connectedNow) {
+        primary = `<button type="button" class="btn btn-soft btn-sm" data-market-sync="${market.id}">
+              <svg class="icon"><use href="#i-refresh"/></svg>
+              Sincronizar
+            </button>`;
+      } else if (supported) {
+        primary = `<button type="button" class="btn btn-primary btn-sm" data-market-connect="${market.id}">
+              <svg class="icon"><use href="#i-link"/></svg>
+              Conectar
+            </button>`;
+      } else {
+        primary = `<button type="button" class="btn btn-soft btn-sm" disabled title="Integração oficial em preparação">
+              Em breve
+            </button>`;
+      }
 
       return `
         <article class="market-card ${connectedNow ? 'is-online' : ''}">
@@ -2397,24 +2413,21 @@
           <dl class="market-meta">
             <div>
               <dt>Conta</dt>
-              <dd>${account}</dd>
-            </div>
-            <div>
-              <dt>Ambiente</dt>
-              <dd>${environment}</dd>
-            </div>
-            <div>
-              <dt>Client ID</dt>
-              <dd class="mono ${credentials.clientId ? '' : 'muted-value'}">${maskedId}</dd>
+              <dd class="${config.credentials.account ? '' : 'muted-value'}">${account}</dd>
             </div>
             <div>
               <dt>Última sync</dt>
-              <dd class="${config.lastSync ? '' : 'muted-value'}">${lastSync}</dd>
+              <dd class="${config.lastSync ? '' : 'muted-value'}">${marketSyncLabel(config)}</dd>
+            </div>
+            <div class="full">
+              <dt>Anúncios</dt>
+              <dd class="${listings && listings.total ? '' : 'muted-value'}">${escapeText(listingsText)}</dd>
             </div>
             <div class="full">
               <dt>Taxas do canal</dt>
               <dd class="market-fee-value">Comissão ${utils.formatNumber(fees.commissionPct)}% · Tarifa ${utils.formatMoney(fees.fixedFee)}/un.</dd>
             </div>
+            ${config.lastError ? `<div class="full"><dt>Último erro</dt><dd class="market-error">${escapeText(config.lastError)}</dd></div>` : ''}
           </dl>
 
           <footer class="market-foot">
@@ -2422,12 +2435,9 @@
               <svg class="icon"><use href="#i-sliders"/></svg>
               Configurar
             </button>
-            <button type="button" class="btn btn-soft btn-sm" data-market-sync="${market.id}" ${connectedNow ? '' : 'disabled'}>
-              <svg class="icon"><use href="#i-refresh"/></svg>
-              Sincronizar
-            </button>
+            ${primary}
             <label class="switch" title="${config.enabled ? 'Pausar integração' : 'Ativar integração'}">
-              <input type="checkbox" data-market-toggle="${market.id}" ${config.enabled ? 'checked' : ''} aria-label="Ativar ${escapeText(market.name)}">
+              <input type="checkbox" data-market-toggle="${market.id}" ${config.enabled ? 'checked' : ''} ${connectedNow ? '' : 'disabled'} aria-label="Ativar ${escapeText(market.name)}">
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </footer>
@@ -2440,31 +2450,54 @@
     return utils.escapeHtml(value);
   }
 
-  function openMarketDialog(marketId, options) {
+  function renderMarketConnectBox(market, config) {
+    const Integrations = window.ERP.Integrations;
+    const supported = Integrations ? Integrations.isSupported(market.id) : false;
+    if (!supported) {
+      return `<p class="form-hint">A integração oficial com ${escapeText(market.name)} está em preparação. Ela exige cadastro de desenvolvedor no próprio canal; enquanto isso, use as taxas acima para precificar.</p>`;
+    }
+    if (!config.apiConnected) {
+      return `
+        <p class="form-hint">Você será levado ao site oficial do ${escapeText(market.name)} para autorizar o ERP. Depois disso, anúncios e pedidos passam a ser sincronizados.</p>
+        <button type="button" class="btn btn-primary btn-sm" data-market-connect="${market.id}">
+          <svg class="icon"><use href="#i-link"/></svg>
+          Conectar com ${escapeText(market.name)}
+        </button>`;
+    }
+    return `
+      <p class="form-hint">Conectado como <strong>${escapeText(config.credentials.account || 'conta autorizada')}</strong>. Última sincronização: ${escapeText(marketSyncLabel(config))}.</p>
+      <div class="supabase-actions">
+        <button type="button" class="btn btn-soft btn-sm" data-market-sync="${market.id}">
+          <svg class="icon"><use href="#i-refresh"/></svg>
+          Buscar anúncios e pedidos
+        </button>
+        <button type="button" class="btn btn-soft btn-sm" data-market-push="${market.id}">
+          <svg class="icon"><use href="#i-upload"/></svg>
+          Enviar estoque
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" data-market-push="${market.id}" data-push-prices="1">
+          <svg class="icon"><use href="#i-tag"/></svg>
+          Enviar estoque + preços
+        </button>
+      </div>`;
+  }
+
+  function openMarketDialog(marketId) {
     const market = MARKETPLACES.find((item) => item.id === marketId);
     if (!market) return;
     const config = Store.state.marketplaces[marketId];
-    const credentials = config.credentials;
-    const opts = options || {};
 
     els.marketFormError.textContent = '';
     els.marketId.value = marketId;
     els.marketDialogTitle.textContent = market.name;
-    els.marketDialogSub.textContent = `${market.description}. Configure as taxas reais e, se quiser, as chaves da API.`;
+    els.marketDialogSub.textContent = `${market.description}. Configure as taxas reais e a conexão oficial.`;
     els.marketCommission.value = String((config.fees || {}).commissionPct || 0).replace('.', ',');
     els.marketFixedFee.value = String((config.fees || {}).fixedFee || 0).replace('.', ',');
-    els.marketAccount.value = credentials.account;
-    els.marketEnvironment.value = credentials.environment;
-    els.marketClientId.value = credentials.clientId;
-    els.marketClientSecret.value = credentials.clientSecret;
-    els.marketAccessToken.value = credentials.accessToken;
-    els.clearMarketBtn.hidden = !(credentials.clientId || credentials.clientSecret || credentials.accessToken);
+    els.marketConnectBox.innerHTML = renderMarketConnectBox(market, config);
+    els.clearMarketBtn.hidden = !config.apiConnected;
 
-    els.marketDialog.showModal();
-    window.setTimeout(() => {
-      const shouldFocusCredentials = opts.focusCredentials && !credentials.clientId;
-      (shouldFocusCredentials ? els.marketClientId : els.marketAccount).focus();
-    }, 40);
+    if (!els.marketDialog.open) els.marketDialog.showModal();
+    window.setTimeout(() => els.marketCommission.focus(), 40);
   }
 
   function handleMarketToggle(input) {
@@ -2479,7 +2512,7 @@
       input.checked = false;
       Toast.warning(
         'Canal não conectado',
-        `${market.name} não tem a API oficial autenticada. Salvar chaves não ativa o canal.`
+        `Conecte ${market.name} pela API oficial antes de ativar.`
       );
       return;
     }
@@ -2487,16 +2520,17 @@
     const result = Store.setMarketplaceEnabled(marketId, wantsEnabled);
     if (!result.ok) {
       input.checked = !wantsEnabled;
-      Toast.warning('Não foi possível alterar', 'Verifique as credenciais do canal.');
+      Toast.warning('Não foi possível alterar', 'Conecte o canal pela API oficial primeiro.');
       return;
     }
 
     renderAll();
+    queueAutoSync();
     Toast.success(
       wantsEnabled ? 'Canal retomado' : 'Canal pausado',
       wantsEnabled
         ? `${market.name} voltou a sincronizar pela API conectada.`
-        : `${market.name} foi pausado, sem perder as chaves.`
+        : `${market.name} foi pausado. Pedidos novos não baixam estoque até reativar.`
     );
   }
 
@@ -2523,16 +2557,7 @@
       return;
     }
 
-    const credentials = {
-      account: els.marketAccount.value,
-      environment: els.marketEnvironment.value,
-      clientId: els.marketClientId.value,
-      clientSecret: els.marketClientSecret.value,
-      accessToken: els.marketAccessToken.value
-    };
-
     const result = Store.saveMarketplace(marketId, {
-      credentials,
       fees: { commissionPct: commission, fixedFee }
     });
 
@@ -2545,67 +2570,131 @@
     renderAll();
     queueAutoSync();
 
-    if (result.full) {
-      Toast.info(
-        'Chaves e taxas salvas',
-        `${market.name} continua como integração pendente: a API oficial ainda não foi autenticada nem validada.`
-      );
-    } else if (result.hasAny) {
-      Toast.warning(
-        'Taxas salvas',
-        'As credenciais estão incompletas e o canal continua sem conexão com a API oficial.'
-      );
-    } else {
-      Toast.success(
-        'Taxas salvas',
-        `${market.name}: comissão de ${utils.formatNumber(commission)}% + ${utils.formatMoney(fixedFee)} por unidade.`
-      );
-    }
+    Toast.success(
+      'Taxas salvas',
+      `${market.name}: comissão de ${utils.formatNumber(commission)}% + ${utils.formatMoney(fixedFee)} por unidade.`
+    );
   }
 
-  function handleClearMarket() {
+  async function handleClearMarket() {
     const marketId = els.marketId.value;
     const market = MARKETPLACES.find((item) => item.id === marketId);
     if (!market) return;
 
     const confirmed = window.confirm(
-      `Remover as chaves de ${market.name}?\n\nO canal será desconectado deste navegador.`
+      `Desconectar ${market.name}?\n\nO ERP para de receber pedidos e de atualizar anúncios. Seus anúncios no ${market.name} não são alterados.`
     );
     if (!confirmed) return;
 
-    Store.clearMarketplaceCredentials(marketId);
-    els.marketDialog.close();
-    renderAll();
-    Toast.info('Chaves removidas', `${market.name} foi desconectado deste navegador.`);
+    try {
+      await window.ERP.Integrations.disconnect(marketId);
+      els.marketDialog.close();
+      await runAutoPull();
+      renderAll();
+      Toast.info('Canal desconectado', `${market.name} foi desconectado do ERP.`);
+    } catch (error) {
+      Toast.danger('Não foi possível desconectar', error.message || 'Tente novamente.', 8000);
+    }
   }
 
-  function handleMarketSync(marketId, button) {
+  async function withBusy(button, label, task) {
+    const original = button ? button.innerHTML : '';
+    if (button) {
+      button.disabled = true;
+      button.classList.add('is-syncing');
+      button.innerHTML = `<svg class="icon"><use href="#i-refresh"/></svg> ${label}`;
+    }
+    try {
+      return await task();
+    } finally {
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.classList.remove('is-syncing');
+        button.innerHTML = original;
+      }
+    }
+  }
+
+  async function handleMarketConnect(marketId, button) {
+    const market = MARKETPLACES.find((item) => item.id === marketId);
+    if (!market) return;
+    try {
+      await withBusy(button, 'Abrindo…', () => window.ERP.Integrations.connect(marketId));
+    } catch (error) {
+      Toast.danger(`Não foi possível conectar ${market.name}`, error.message || 'Tente novamente.', 9000);
+    }
+  }
+
+  async function handleMarketSync(marketId, button) {
     const market = MARKETPLACES.find((item) => item.id === marketId);
     if (!market) return;
 
-    const status = Store.marketplaceStatus(marketId);
-    if (status.key !== 'connected') {
-      Toast.warning(
-        'Canal não conectado',
-        `Configure as chaves e ative ${market.name} antes de sincronizar.`
-      );
+    if (Store.state.marketplaces[marketId].apiConnected !== true) {
+      Toast.warning('Canal não conectado', `Conecte ${market.name} antes de sincronizar.`);
       return;
     }
 
-    button.disabled = true;
-    button.classList.add('is-syncing');
-    button.innerHTML = `<svg class="icon"><use href="#i-refresh"/></svg> Sincronizando…`;
-
-    window.setTimeout(() => {
-      const result = Store.syncMarketplace(marketId);
+    try {
+      // Envia alterações locais antes, para a baixa de estoque partir dos números certos.
+      await window.ERP.SupabaseSync.autoPush();
+      const result = await withBusy(button, 'Sincronizando…', () => window.ERP.Integrations.sync(marketId));
+      await runAutoPull();
+      await window.ERP.Integrations.refreshListings();
       renderAll();
+      if (els.marketDialog.open) openMarketDialog(marketId);
+      const parts = [
+        plural(result.listings || 0, 'anúncio', 'anúncios'),
+        plural(result.newOrders || 0, 'pedido novo', 'pedidos novos')
+      ];
+      if (result.cancelled) parts.push(plural(result.cancelled, 'cancelamento', 'cancelamentos'));
+      if (result.unlinked) parts.push(`${result.unlinked} sem SKU no ERP`);
+      Toast.success(`${market.name} sincronizado`, parts.join(' · '), 8000);
+    } catch (error) {
+      Toast.danger('Falha na sincronização', error.message || 'Tente novamente.', 9000);
+    }
+  }
 
-      if (result.ok) {
-        Toast.success(`${market.name} sincronizado`, 'Catálogo e pedidos atualizados (simulação).');
-      } else {
-        Toast.warning('Não foi possível sincronizar', 'Ative o canal e tente novamente.');
+  async function handleMarketPush(marketId, includePrices, button) {
+    const market = MARKETPLACES.find((item) => item.id === marketId);
+    if (!market) return;
+    try {
+      await window.ERP.SupabaseSync.autoPush();
+      const preview = await withBusy(button, 'Calculando…', () => (
+        window.ERP.Integrations.push(marketId, { includePrices, dryRun: true })
+      ));
+      const changes = preview.changes || [];
+      if (!changes.length) {
+        Toast.info('Nada para enviar', `Estoque${includePrices ? ' e preços' : ''} do ${market.name} já batem com o ERP.`);
+        return;
       }
-    }, 800);
+      const lines = changes.slice(0, 12).map((c) => {
+        const bits = [];
+        if (c.stock) bits.push(`estoque ${c.stock.from} → ${c.stock.to}`);
+        if (c.price) bits.push(`preço ${utils.formatMoney(c.price.from)} → ${utils.formatMoney(c.price.to)}`);
+        return `• ${c.sku}: ${bits.join(', ')}`;
+      });
+      if (changes.length > 12) lines.push(`… e mais ${changes.length - 12}.`);
+      const ok = window.confirm(
+        `Atualizar ${plural(changes.length, 'anúncio', 'anúncios')} no ${market.name}?\n\n${lines.join('\n')}`
+      );
+      if (!ok) return;
+      const result = await withBusy(button, 'Enviando…', () => (
+        window.ERP.Integrations.push(marketId, { includePrices, dryRun: false })
+      ));
+      await window.ERP.Integrations.refreshListings();
+      renderAll();
+      if (result.failed && result.failed.length) {
+        Toast.warning(
+          'Envio parcial',
+          `${result.updated} atualizados · ${result.failed.length} com erro (${result.failed.slice(0, 3).map((f) => f.sku).join(', ')}).`,
+          10000
+        );
+      } else {
+        Toast.success('Anúncios atualizados', `${plural(result.updated, 'anúncio atualizado', 'anúncios atualizados')} no ${market.name}.`, 8000);
+      }
+    } catch (error) {
+      Toast.danger('Falha ao enviar', error.message || 'Tente novamente.', 9000);
+    }
   }
 
   /* ---------------------------------------------------------
@@ -3072,6 +3161,8 @@
     renderSimRivalsHistory();
     recalcSim();
   }
+
+  window.ERP.App = { renderAll: () => renderAll() };
 
   init();
 })();

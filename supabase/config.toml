@@ -1,0 +1,13 @@
+# Configuração das Edge Functions do The3dig ERP (Supabase CLI).
+# As funções conferem o login por conta própria (requireMember), por isso
+# verify_jwt fica desligado: o retorno do OAuth e o webhook do Mercado Livre
+# chegam sem token do Supabase.
+
+[functions.ml-auth]
+verify_jwt = false
+
+[functions.ml-sync]
+verify_jwt = false
+
+[functions.ml-webhook]
+verify_jwt = false

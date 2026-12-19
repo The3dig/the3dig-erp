@@ -2570,6 +2570,10 @@ body.auth-pending .app { display: none; }
   font-weight: 650;
 }
 .auth-error[hidden] { display: none; }
+#authLoginFields, #authRecoverFields { display: grid; gap: 12px; }
+#authLoginFields[hidden], #authRecoverFields[hidden] { display: none; }
+.auth-forgot { justify-self: center; color: var(--muted); }
+.auth-gate[data-mode="recovery"] .auth-forgot { display: none; }
 
 .sidebar-foot .sidebar-logout {
   margin-left: auto;
@@ -3481,3 +3485,9 @@ a.icon-btn {
 @media (max-width: 720px) {
   .sim-rival-links { margin-left: 0; }
 }
+
+/* v2.1 — integrações oficiais */
+.market-connect { display: grid; gap: 10px; }
+.market-connect .supabase-actions { margin-top: 0; }
+.market-error { color: var(--red); font-size: 12px; font-weight: 600; }
+.switch input:disabled + .switch-track { opacity: .45; cursor: not-allowed; }

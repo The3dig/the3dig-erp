@@ -1,40 +1,126 @@
-/* The3dig ERP — Supabase REST sync (pure JavaScript) */
+/* The3dig ERP — sincronização com o Supabase (REST + Realtime).
+ *
+ * Como funciona:
+ *  - Toda requisição usa o token do usuário logado (RLS no banco).
+ *  - Guardamos uma "impressão digital" de cada linha que o banco já tem.
+ *    No envio, só vão as linhas novas/alteradas; linhas que sumiram do
+ *    aparelho são apagadas no banco (exclusões propagam).
+ *  - Ao puxar, o banco é a fonte da verdade e as impressões são refeitas.
+ */
 (function () {
   'use strict';
 
+  const HASHES_KEY = 'the3dig.sync.hashes.v2';
+  const PENDING_KEY = 'the3dig.sync.pending';
+  const BUCKET = 'cash-receipts';
+  const STORAGE_PREFIX = 'storage:';
+  // Proteção: se um envio for apagar muita coisa de uma vez, algo está errado
+  // (ex.: dados locais corrompidos). Nesse caso não apaga nada.
+  const MAX_DELETE_RATIO = 0.3;
+  const MAX_DELETE_FREE = 5;
+
+  function Store() { return window.ERP.Store; }
+  function Auth() { return window.ERP.Auth; }
+
   function config() {
-    const settings = window.ERP.Store.state.settings;
-    const url = String(settings.supabaseUrl || '').trim().replace(/\/$/, '');
-    const key = String(settings.supabaseAnonKey || '').trim();
-    if (!url || !/^https:\/\//i.test(url) || !key) {
-      return null;
-    }
+    const cfg = window.ERP_CONFIG || {};
+    const url = String(cfg.supabaseUrl || '').trim().replace(/\/$/, '');
+    const key = String(cfg.supabasePublishableKey || '').trim();
+    if (!/^https:\/\//i.test(url) || !key) return null;
     return { url, key };
   }
 
-  function headers(cfg) {
-    return {
-      apikey: cfg.key,
-      Authorization: `Bearer ${cfg.key}`,
-      'Content-Type': 'application/json'
-    };
+  async function authHeaders() {
+    const cfg = config();
+    if (!cfg) throw new Error('Supabase não configurado (assets/js/config.js).');
+    const token = Auth() ? await Auth().getAccessToken() : null;
+    if (!token) {
+      const error = new Error('Faça login para sincronizar.');
+      error.code = 'not-authenticated';
+      throw error;
+    }
+    return { cfg, headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } };
   }
 
   async function request(path, options) {
-    const cfg = config();
-    if (!cfg) throw new Error('Configure a URL e a anon key do Supabase primeiro.');
+    const { cfg, headers } = await authHeaders();
+    const opts = options || {};
     const response = await fetch(`${cfg.url}/rest/v1/${path}`, {
-      ...options,
-      headers: { ...headers(cfg), ...(options && options.headers ? options.headers : {}) }
+      ...opts,
+      headers: { ...headers, 'Content-Type': 'application/json', ...(opts.headers || {}) }
     });
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(`Supabase ${response.status}: ${text || response.statusText}`);
+      const error = new Error(`Supabase ${response.status}: ${text || response.statusText}`);
+      error.status = response.status;
+      throw error;
     }
     if (response.status === 204) return null;
     const text = await response.text();
     return text ? JSON.parse(text) : null;
   }
+
+  async function fetchAll(table, order) {
+    const pageSize = 1000;
+    let from = 0;
+    const out = [];
+    for (;;) {
+      const rows = await request(`${table}?select=*&order=${order}`, {
+        method: 'GET',
+        headers: { Range: `${from}-${from + pageSize - 1}`, 'Range-Unit': 'items' }
+      });
+      if (!Array.isArray(rows)) break;
+      out.push(...rows);
+      if (rows.length < pageSize) break;
+      from += pageSize;
+    }
+    return out;
+  }
+
+  /* ----------------------- impressões digitais ----------------------- */
+
+  function fingerprint(row) {
+    const text = JSON.stringify(row);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619);
+      h2 = Math.imul(h2 ^ c, 2246822519);
+    }
+    return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + ':' + text.length;
+  }
+
+  function readHashes() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(HASHES_KEY) || 'null');
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch (error) { /* ignore */ }
+    return null;
+  }
+
+  function writeHashes(hashes) {
+    try { window.localStorage.setItem(HASHES_KEY, JSON.stringify(hashes)); } catch (error) { /* ignore */ }
+  }
+
+  function hashesFor(rows) {
+    const out = {};
+    rows.forEach((row) => { out[row.id] = fingerprint(row); });
+    return out;
+  }
+
+  function hasPendingPush() {
+    try { return window.localStorage.getItem(PENDING_KEY) === '1'; } catch (error) { return false; }
+  }
+
+  function setPendingPush(value) {
+    try {
+      if (value) window.localStorage.setItem(PENDING_KEY, '1');
+      else window.localStorage.removeItem(PENDING_KEY);
+    } catch (error) { /* ignore */ }
+  }
+
+  /* ------------------------- mapeamento ------------------------- */
 
   function productRow(product) {
     return {
@@ -49,31 +135,14 @@
       competition_price: product.competitionPrice == null ? null : Number(product.competitionPrice),
       competition_url: product.competitionUrl || '',
       channel: product.channel || 'mercadolivre',
-      channel_prices: window.ERP.Store.channelPricesFor ? window.ERP.Store.channelPricesFor(product) : (product.channelPrices || {}),
+      channel_prices: Store().channelPricesFor ? Store().channelPricesFor(product) : (product.channelPrices || {}),
       demo: product.demo === true,
-      created_at: product.createdAt || new Date().toISOString(),
-      updated_at: product.updatedAt || new Date().toISOString()
+      created_at: product.createdAt || new Date().toISOString()
     };
   }
 
-  async function pushProducts() {
-    const products = window.ERP.Store.state.products.map(productRow);
-    if (!products.length) throw new Error('Não há produtos para enviar.');
-    await request('products?on_conflict=sku', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(products)
-    });
-    return products.length;
-  }
-
-  async function pullProducts() {
-    const rows = await request('products?select=*&order=sku.asc', { method: 'GET' });
-    if (!Array.isArray(rows) || !rows.length) {
-      return { ok: true, mode: 'preserve-local', added: 0, updated: 0, errors: [] };
-    }
-
-    const products = rows.map((row) => ({
+  function productFromRow(row) {
+    return {
       id: row.id,
       sku: row.sku,
       name: row.name,
@@ -89,9 +158,7 @@
       demo: row.demo === true,
       createdAt: row.created_at,
       updatedAt: row.updated_at
-    }));
-
-    return window.ERP.Store.importProducts(products, { mode: 'replace' });
+    };
   }
 
   function cashRow(entry) {
@@ -107,29 +174,12 @@
       note: entry.note || '',
       receipt_url: entry.receiptUrl || null,
       receipt_name: entry.receiptName || null,
-      created_at: entry.createdAt || new Date().toISOString(),
-      updated_at: entry.updatedAt || new Date().toISOString()
+      created_at: entry.createdAt || new Date().toISOString()
     };
   }
 
-  async function pushCash() {
-    const entries = (window.ERP.Store.state.cashEntries || []).map(cashRow);
-    if (entries.length) {
-      await request('cash_entries?on_conflict=id', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(entries)
-      });
-    }
-    return entries.length;
-  }
-
-  async function pullCash() {
-    const rows = await request('cash_entries?select=*&order=entry_date.desc', { method: 'GET' });
-    if (!Array.isArray(rows) || !rows.length) {
-      return { ok: true, count: 0, preserved: true };
-    }
-    const entries = rows.map((row) => ({
+  function cashFromRow(row) {
+    return {
       id: row.id,
       direction: row.direction,
       status: row.status,
@@ -143,23 +193,196 @@
       receiptName: row.receipt_name || '',
       createdAt: row.created_at,
       updatedAt: row.updated_at
-    }));
-    return window.ERP.Store.replaceCashEntries(entries);
+    };
   }
 
+  function saleRow(sale) {
+    return {
+      id: sale.id,
+      sale_at: sale.at,
+      channel: sale.channel || null,
+      channel_id: sale.channelId || null,
+      items: sale.items || [],
+      total: Number(sale.total || 0),
+      profit: sale.profit == null ? null : Number(sale.profit),
+      margin_pct: sale.marginPct == null ? null : Number(sale.marginPct),
+      status: sale.status === 'cancelled' ? 'cancelled' : 'paid',
+      external_id: sale.externalId || null,
+      demo: sale.demo === true
+    };
+  }
+
+  function saleFromRow(row) {
+    return {
+      id: row.id,
+      at: row.sale_at,
+      channel: row.channel,
+      channelId: row.channel_id,
+      items: Array.isArray(row.items) ? row.items : [],
+      total: Number(row.total || 0),
+      profit: row.profit == null ? null : Number(row.profit),
+      marginPct: row.margin_pct == null ? null : Number(row.margin_pct),
+      status: row.status,
+      externalId: row.external_id,
+      demo: row.demo === true
+    };
+  }
+
+  // Só o que o ERP controla. Conexão/conta/erros são gravados pelas Edge Functions.
+  function marketplaceRow(id, cfg) {
+    return {
+      id,
+      enabled: cfg.enabled === true,
+      commission_pct: Number((cfg.fees && cfg.fees.commissionPct) || 0),
+      fixed_fee: Number((cfg.fees && cfg.fees.fixedFee) || 0)
+    };
+  }
+
+  const TABLES = {
+    products: {
+      local: () => Store().state.products.map(productRow),
+      conflict: 'id'
+    },
+    cash_entries: {
+      local: () => (Store().state.cashEntries || []).map(cashRow),
+      conflict: 'id'
+    },
+    sales: {
+      local: () => Store().state.sales.map(saleRow),
+      conflict: 'id'
+    },
+    marketplaces: {
+      local: () => Object.entries(Store().state.marketplaces).map(([id, cfg]) => marketplaceRow(id, cfg)),
+      conflict: 'id',
+      noDelete: true
+    }
+  };
+
+  /* --------------------------- envio --------------------------- */
+
+  async function pushTable(name, known) {
+    const spec = TABLES[name];
+    const rows = spec.local();
+    const before = known || {};
+    const changed = rows.filter((row) => before[row.id] !== fingerprint(row));
+
+    // Aparelho que nunca sincronizou nesta versão: casa produtos pelo SKU
+    // (versões antigas trocavam o id local a cada leitura).
+    const conflict = !known && name === 'products' ? 'sku' : spec.conflict;
+    if (changed.length) {
+      await request(`${name}?on_conflict=${conflict}`, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(changed)
+      });
+    }
+
+    let deleted = 0;
+    if (!spec.noDelete) {
+      const localIds = new Set(rows.map((row) => row.id));
+      const gone = Object.keys(before).filter((id) => !localIds.has(id));
+      const knownCount = Object.keys(before).length;
+      const tooMany = gone.length > MAX_DELETE_FREE && gone.length > knownCount * MAX_DELETE_RATIO;
+      if (gone.length && tooMany) {
+        console.warn(`[sync] ${name}: ${gone.length} exclusões bloqueadas por segurança.`);
+      } else {
+        for (let i = 0; i < gone.length; i += 100) {
+          const chunk = gone.slice(i, i + 100).map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+          await request(`${name}?id=in.(${encodeURIComponent(chunk)})`, { method: 'DELETE' });
+        }
+        deleted = gone.length;
+      }
+    }
+    return { sent: changed.length, deleted, hashes: hashesFor(rows) };
+  }
+
+  // Primeiro envio de um aparelho (sem impressões): só insere/atualiza, nunca apaga.
+  async function pushAll() {
+    const hashes = readHashes() || {};
+    const result = {};
+    for (const name of Object.keys(TABLES)) {
+      const out = await pushTable(name, hashes[name]);
+      hashes[name] = out.hashes;
+      result[name] = out.sent;
+      result[`${name}Deleted`] = out.deleted;
+    }
+    writeHashes(hashes);
+    await request('sync_meta?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString() }])
+    }).catch(() => {});
+    return {
+      products: result.products,
+      sales: result.sales,
+      cash: result.cash_entries,
+      marketplaces: result.marketplaces,
+      deleted: result.productsDeleted + result.cash_entriesDeleted + result.salesDeleted
+    };
+  }
+
+  /* --------------------------- leitura --------------------------- */
+
+  async function pullAll() {
+    const [productRows, cashRows, saleRows, marketRows] = await Promise.all([
+      fetchAll('products', 'sku.asc'),
+      fetchAll('cash_entries', 'entry_date.desc'),
+      fetchAll('sales', 'sale_at.desc'),
+      fetchAll('marketplaces', 'id.asc')
+    ]);
+
+    const hashes = readHashes() || {};
+    const firstSync = !readHashes();
+    const store = Store();
+
+    // Banco com qualquer dado é a fonte da verdade (aparelho novo não envia dados de demonstração).
+    // Banco totalmente vazio na primeira sync: preserva o local, que será enviado no próximo push.
+    const remoteHasData = productRows.length > 0 || cashRows.length > 0 || saleRows.length > 0;
+    const authoritative = remoteHasData || !firstSync;
+    if (authoritative) {
+      store.replaceProducts(productRows.map(productFromRow));
+      hashes.products = hashesFor(TABLES.products.local());
+    }
+    if (authoritative) {
+      store.replaceCashEntries(cashRows.map(cashFromRow));
+      hashes.cash_entries = hashesFor(TABLES.cash_entries.local());
+    }
+    if (authoritative) {
+      store.replaceSales(saleRows.map(saleFromRow));
+      hashes.sales = hashesFor(TABLES.sales.local());
+    }
+    if (marketRows.length) {
+      store.applyRemoteMarketplaces(marketRows);
+      hashes.marketplaces = hashesFor(TABLES.marketplaces.local());
+    }
+    writeHashes(hashes);
+    return { products: productRows.length, cash: cashRows.length, sales: saleRows.length };
+  }
+
+  // Compatibilidade com os botões manuais do ERP.
+  async function pullProducts() {
+    const result = await pullAll();
+    return { ok: true, added: result.products, updated: 0, errors: [] };
+  }
+
+  async function testConnection() {
+    await request('products?select=id&limit=1', { method: 'GET' });
+    return true;
+  }
+
+  /* --------------------------- anexos --------------------------- */
+
   async function uploadCashReceipt(file, entryId) {
-    const cfg = config();
-    if (!cfg) throw new Error('Supabase não configurado neste navegador.');
+    const { cfg, headers } = await authHeaders();
     const safeName = String((file && file.name) || 'anexo')
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .slice(0, 80) || 'anexo';
     const rawPath = `cash/${entryId || 'novo'}/${Date.now()}-${safeName}`;
     const encodedPath = rawPath.split('/').map(encodeURIComponent).join('/');
-    const response = await fetch(`${cfg.url}/storage/v1/object/cash-receipts/${encodedPath}`, {
+    const response = await fetch(`${cfg.url}/storage/v1/object/${BUCKET}/${encodedPath}`, {
       method: 'POST',
       headers: {
-        apikey: cfg.key,
-        Authorization: `Bearer ${cfg.key}`,
+        ...headers,
         'Content-Type': (file && file.type) || 'application/octet-stream',
         'x-upsert': 'true'
       },
@@ -169,150 +392,70 @@
       const text = await response.text();
       throw new Error(`Falha no envio do anexo (${response.status}): ${text || response.statusText}`);
     }
-    return {
-      url: `${cfg.url}/storage/v1/object/public/cash-receipts/${encodedPath}`,
-      name: String((file && file.name) || safeName),
-      path: rawPath
-    };
+    return { url: `${STORAGE_PREFIX}${rawPath}`, name: String((file && file.name) || safeName), path: rawPath };
   }
 
-  async function pushSales() {
-    const sales = window.ERP.Store.state.sales.map((sale) => ({
-      id: sale.id,
-      sale_at: sale.at,
-      channel: sale.channel || null,
-      channel_id: sale.channelId || null,
-      items: sale.items || [],
-      total: Number(sale.total || 0),
-      profit: sale.profit == null ? null : Number(sale.profit),
-      margin_pct: sale.marginPct == null ? null : Number(sale.marginPct),
-      demo: sale.demo === true
-    }));
-
-    if (sales.length) {
-      await request('sales?on_conflict=id', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(sales)
-      });
-    }
-    return sales.length;
+  // Aceita o formato novo ("storage:cash/...") e as URLs públicas antigas.
+  function receiptPath(value) {
+    const text = String(value || '');
+    if (text.indexOf(STORAGE_PREFIX) === 0) return text.slice(STORAGE_PREFIX.length);
+    const marker = `/storage/v1/object/public/${BUCKET}/`;
+    const at = text.indexOf(marker);
+    if (at >= 0) return text.slice(at + marker.length).split('/').map(decodeURIComponent).join('/');
+    return null;
   }
 
-  async function pushMarketplaces() {
-    const marketplaces = Object.entries(window.ERP.Store.state.marketplaces).map(([id, config]) => ({
-      id,
-      enabled: config.enabled === true,
-      commission_pct: Number((config.fees && config.fees.commissionPct) || 0),
-      fixed_fee: Number((config.fees && config.fees.fixedFee) || 0),
-      account: (config.credentials && config.credentials.account) || null,
-      environment: (config.credentials && config.credentials.environment) || null,
-      updated_at: config.updatedAt || new Date().toISOString()
-    }));
-
-    await request('marketplaces?on_conflict=id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(marketplaces)
-    });
-    return marketplaces.length;
+  async function receiptSignedUrl(value) {
+    const path = receiptPath(value);
+    if (!path) return value || null;
+    const sb = Auth() && Auth().client;
+    if (!sb) throw new Error('Faça login para abrir o anexo.');
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 300);
+    if (error) throw error;
+    return data.signedUrl;
   }
 
-  async function pushAll() {
-    const products = await pushProducts();
-    const cash = await pushCash();
-    const sales = await pushSales();
-    const marketplaces = await pushMarketplaces();
-    await request('sync_meta?on_conflict=id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString(), last_pull: null, schema_version: 3 }])
-    });
-    return { products, sales, marketplaces, cash };
-  }
+  /* --------------------------- tempo real --------------------------- */
 
-  async function testConnection() {
-    await request('products?select=sku&limit=1', { method: 'GET' });
-    return true;
-  }
-
-  let realtimeClient = null;
   let realtimeChannel = null;
 
   function startRealtime(onChange) {
-    const cfg = config();
-    if (!cfg || !window.supabase || typeof window.supabase.createClient !== 'function') {
-      return false;
-    }
-
-    if (!realtimeClient) {
-      realtimeClient = window.supabase.createClient(cfg.url, cfg.key);
-    }
-
+    const sb = Auth() && Auth().client;
+    if (!sb) return false;
     if (realtimeChannel) {
-      realtimeClient.removeChannel(realtimeChannel);
+      sb.removeChannel(realtimeChannel);
       realtimeChannel = null;
     }
-
-    realtimeChannel = realtimeClient.channel('the3dig-live');
-
-    ['products', 'sales', 'marketplaces', 'cash_entries'].forEach((table) => {
-      realtimeChannel.on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table },
-        (payload) => {
-          if (typeof onChange === 'function') onChange(table, payload);
-        }
-      );
+    realtimeChannel = sb.channel('the3dig-live');
+    ['products', 'sales', 'marketplaces', 'cash_entries', 'marketplace_listings'].forEach((table) => {
+      realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
+        if (typeof onChange === 'function') onChange(table, payload);
+      });
     });
-
     realtimeChannel.subscribe();
     return true;
   }
 
+  /* --------------------------- automático --------------------------- */
+
   let pushInFlight = false;
   let lastLocalChangeAt = 0;
-  const PENDING_KEY = 'the3dig.sync.pending';
 
-  function hasPendingPush() {
-    try { return window.localStorage.getItem(PENDING_KEY) === '1'; } catch (error) { return false; }
-  }
-
-  function setPendingPush(value) {
-    try {
-      if (value) window.localStorage.setItem(PENDING_KEY, '1');
-      else window.localStorage.removeItem(PENDING_KEY);
-    } catch (error) { /* armazenamento indisponível */ }
-  }
-
-  async function autoPull() {
-    const cfg = config();
-    if (!cfg) return { ok: false, reason: 'not-configured' };
-    if (pushInFlight) return { ok: true, skipped: true };
-
-    let pushed = false;
-    if (hasPendingPush()) {
-      const retry = await autoPush();
-      if (!retry.ok) return { ok: false, reason: 'offline', error: retry.error };
-      pushed = true;
-    }
-
-    if (Date.now() - lastLocalChangeAt < 8000) {
-      return { ok: true, skipped: true, pushed };
-    }
-    try {
-      await pullProducts();
-      await pullCash();
-      return { ok: true, pushed };
-    } catch (error) {
-      return { ok: false, reason: 'offline', error: error.message };
-    }
+  function friendly(error) {
+    return {
+      ok: false,
+      reason: error && error.code === 'not-authenticated' ? 'not-authenticated' : 'offline',
+      status: error && error.status,
+      error: error && error.message
+    };
   }
 
   async function autoPush() {
-    const cfg = config();
-    if (!cfg) return { ok: false, reason: 'not-configured' };
-    if (pushInFlight) return { ok: true, skipped: true };
+    if (!config()) return { ok: false, reason: 'not-configured' };
+    if (pushInFlight) {
+      setPendingPush(true);
+      return { ok: true, skipped: true };
+    }
     pushInFlight = true;
     lastLocalChangeAt = Date.now();
     try {
@@ -321,26 +464,59 @@
       return { ok: true, sent };
     } catch (error) {
       setPendingPush(true);
-      return { ok: false, reason: 'offline', error: error.message };
+      return friendly(error);
     } finally {
       pushInFlight = false;
       lastLocalChangeAt = Date.now();
     }
   }
 
+  async function autoPull() {
+    if (!config()) return { ok: false, reason: 'not-configured' };
+    if (pushInFlight) return { ok: true, skipped: true };
+
+    let pushed = false;
+    let conflict = false;
+    if (hasPendingPush()) {
+      const retry = await autoPush();
+      if (!retry.ok && retry.status === 409) {
+        // Conflito (ex.: mesmo SKU criado em outro aparelho): o banco prevalece.
+        setPendingPush(false);
+        conflict = true;
+      } else if (!retry.ok) {
+        return retry;
+      } else {
+        pushed = true;
+      }
+    }
+    if (Date.now() - lastLocalChangeAt < 8000) return { ok: true, skipped: true, pushed };
+    try {
+      await pullAll();
+      return { ok: true, pushed, conflict };
+    } catch (error) {
+      return friendly(error);
+    }
+  }
+
+  async function flushBeforeLogout() {
+    if (hasPendingPush()) await autoPush();
+  }
+
   window.ERP.SupabaseSync = {
     config,
+    request,
     testConnection,
-    pushProducts,
-    pushSales,
-    pushMarketplaces,
     pushAll,
+    pullAll,
     pullProducts,
-    pullCash,
-    pushCash,
     uploadCashReceipt,
+    receiptPath,
+    receiptSignedUrl,
     autoPull,
     autoPush,
-    startRealtime
+    flushBeforeLogout,
+    startRealtime,
+    hasPendingPush,
+    _internals: { fingerprint, productRow, productFromRow, cashRow, saleRow, saleFromRow }
   };
 })();

@@ -1,9 +1,9 @@
 -- The3dig ERP — Supabase schema
 -- Execute no SQL Editor do projeto Supabase.
--- Migração v2.0.19 (bancos já existentes):
--- alter table public.products add column if not exists channel_prices jsonb not null default '{}'::jsonb;
--- alter table public.products add column if not exists extra_cost numeric(12,2) not null default 0;
--- Caixa: crie public.cash_entries com o SQL acima + grant select,insert,update,delete ... to anon, authenticated;
+-- Banco novo: rode este arquivo e depois TODOS os arquivos de supabase/migrations em ordem.
+-- Banco existente: rode só as migrações que ainda não rodou.
+alter table if exists public.products add column if not exists channel_prices jsonb not null default '{}'::jsonb;
+alter table if exists public.products add column if not exists extra_cost numeric(12,2) not null default 0;
 
 create table if not exists public.products (
   id text primary key,
@@ -93,24 +93,6 @@ alter table public.marketplaces enable row level security;
 alter table public.sync_meta enable row level security;
 alter table public.cash_entries enable row level security;
 
--- MVP local/privado: permite uso apenas por sessão autenticada ou chave anon.
--- Troque estas políticas por policies autenticadas antes de publicar o ERP para terceiros.
-drop policy if exists products_all on public.products;
-create policy products_all on public.products for all
-using (true) with check (true);
-
-drop policy if exists sales_all on public.sales;
-create policy sales_all on public.sales for all
-using (true) with check (true);
-
-drop policy if exists marketplaces_all on public.marketplaces;
-create policy marketplaces_all on public.marketplaces for all
-using (true) with check (true);
-
-drop policy if exists cash_entries_all on public.cash_entries;
-create policy cash_entries_all on public.cash_entries for all
-using (true) with check (true);
-
-drop policy if exists sync_meta_all on public.sync_meta;
-create policy sync_meta_all on public.sync_meta for all
-using (true) with check (true);
+-- Políticas de acesso: NÃO ficam aqui.
+-- Depois deste arquivo, rode supabase/migrations/20261219000000_seguranca_e_integracoes.sql,
+-- que liga o acesso apenas para usuários logados cadastrados em public.erp_members.

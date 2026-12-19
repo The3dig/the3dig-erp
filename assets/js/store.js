@@ -151,9 +151,7 @@
 
   const DEFAULT_SETTINGS = {
     sound: true,
-    sheetSyncUrl: '',
-    supabaseUrl: 'https://rwjheemokriawyxzkinj.supabase.co',
-    supabaseAnonKey: 'sb_publishable_Cgr9KqaM9VaRBYnzRc42qw_JNY4vXVj'
+    sheetSyncUrl: ''
   };
 
   /* ---------------------------------------------------------
@@ -265,11 +263,12 @@
   function normalizeCredentials(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const text = (v) => (typeof v === 'string' ? v.trim() : '').slice(0, 500);
+    // Segredos (Client Secret / tokens) ficam só no servidor (Edge Functions).
     return {
       account: text(src.account).slice(0, 60),
-      clientId: text(src.clientId).slice(0, 120),
-      clientSecret: text(src.clientSecret).slice(0, 200),
-      accessToken: text(src.accessToken),
+      clientId: '',
+      clientSecret: '',
+      accessToken: '',
       environment: src.environment === 'sandbox' ? 'sandbox' : 'production'
     };
   }
@@ -331,7 +330,8 @@
         credentials,
         fees: src.fees ? normalizeFees(src.fees) : defaultFees(market.id),
         updatedAt: validIso(src.updatedAt),
-        lastSync: validIso(src.lastSync)
+        lastSync: validIso(src.lastSync),
+        lastError: typeof src.lastError === 'string' ? src.lastError.slice(0, 300) : ''
       };
     });
     return base;
@@ -341,13 +341,7 @@
     const src = raw && typeof raw === 'object' ? raw : {};
     return {
       sound: typeof src.sound === 'boolean' ? src.sound : DEFAULT_SETTINGS.sound,
-      sheetSyncUrl: typeof src.sheetSyncUrl === 'string' ? src.sheetSyncUrl.trim().slice(0, 1000) : '',
-      supabaseUrl: typeof src.supabaseUrl === 'string' && src.supabaseUrl.trim()
-        ? src.supabaseUrl.trim().replace(/\/$/, '').slice(0, 500)
-        : DEFAULT_SETTINGS.supabaseUrl,
-      supabaseAnonKey: typeof src.supabaseAnonKey === 'string' && src.supabaseAnonKey.trim()
-        ? src.supabaseAnonKey.trim().slice(0, 2000)
-        : DEFAULT_SETTINGS.supabaseAnonKey
+      sheetSyncUrl: typeof src.sheetSyncUrl === 'string' ? src.sheetSyncUrl.trim().slice(0, 1000) : ''
     };
   }
 
@@ -436,6 +430,8 @@
       total,
       profit,
       marginPct: profit != null && total > 0 ? utils.round2((profit / total) * 100) : null,
+      status: raw.status === 'cancelled' ? 'cancelled' : 'paid',
+      externalId: raw.externalId ? String(raw.externalId).slice(0, 80) : null,
       demo: raw.demo === true
     };
   }
@@ -769,7 +765,7 @@
   function todaySales() {
     if (!state) return [];
     const key = utils.dateKey(new Date());
-    return state.sales.filter((sale) => utils.dateKey(sale.at) === key);
+    return state.sales.filter((sale) => sale.status !== 'cancelled' && utils.dateKey(sale.at) === key);
   }
 
   function todayTotals() {
@@ -1122,7 +1118,7 @@
       const mode = options && options.mode === 'replace' ? 'replace' : 'merge';
       const list = Array.isArray(items) ? items : [];
       const errors = [];
-      const normalized = [];
+      let normalized = [];
       const seen = new Set();
 
       list.forEach((item, index) => {
@@ -1165,6 +1161,7 @@
           competitionUrl: src.competitionUrl,
           channel: src.channel,
           channelPrices: src.channelPrices,
+          extraCost: src.extraCost,
           demo: false
         });
 
@@ -1172,7 +1169,7 @@
           errors.push({ line: src.line || index + 2, reason: 'Preço, custo ou estoque inválidos.' });
           return;
         }
-        normalized.push(product);
+        normalized.push({ product, hasExtraCost: src.extraCost !== undefined && src.extraCost !== null && src.extraCost !== '' });
       });
 
       if (!normalized.length) {
@@ -1185,6 +1182,7 @@
 
       if (mode === 'replace') {
         const ids = new Set();
+        normalized = normalized.map((entry) => entry.product);
         normalized.forEach((product) => {
           if (ids.has(product.id)) product.id = utils.uid('p');
           ids.add(product.id);
@@ -1202,14 +1200,14 @@
 
       let added = 0;
       let updated = 0;
-      normalized.forEach((product) => {
+      normalized.forEach(({ product, hasExtraCost }) => {
         const existing = state.products.find((item) => item.sku.toUpperCase() === product.sku.toUpperCase());
         if (existing) {
           Object.assign(existing, {
             name: product.name,
             price: product.price,
             cost: product.cost,
-            extraCost: src.extraCost === undefined ? (Number(existing.extraCost) || 0) : product.extraCost,
+            extraCost: hasExtraCost ? product.extraCost : (Number(existing.extraCost) || 0),
             stock: product.stock,
             minStock: product.minStock,
             competitionPrice: product.competitionPrice,
@@ -1503,10 +1501,59 @@
       persist();
     },
 
-    setSupabaseConfig(url, anonKey) {
-      state.settings.supabaseUrl = typeof url === 'string' ? url.trim().replace(/\/$/, '').slice(0, 500) : '';
-      state.settings.supabaseAnonKey = typeof anonKey === 'string' ? anonKey.trim().slice(0, 2000) : '';
+    // Substitui o catálogo pelo que veio do banco, preservando id, custo extra e datas.
+    replaceProducts(items) {
+      if (!state) return { ok: false, count: 0 };
+      const seenIds = new Set();
+      const seenSkus = new Set();
+      const list = [];
+      (Array.isArray(items) ? items : []).forEach((raw) => {
+        const product = normalizeProduct(raw);
+        if (!product) return;
+        const key = product.sku.toUpperCase();
+        if (seenSkus.has(key) || seenIds.has(product.id)) return;
+        seenSkus.add(key);
+        seenIds.add(product.id);
+        list.push(product);
+      });
+      state.products = list;
       persist();
+      return { ok: true, count: list.length };
+    },
+
+    replaceSales(items) {
+      if (!state) return { ok: false, count: 0 };
+      const seen = new Set();
+      state.sales = (Array.isArray(items) ? items : [])
+        .map(normalizeSale)
+        .filter(Boolean)
+        .filter((sale) => {
+          if (seen.has(sale.id)) return false;
+          seen.add(sale.id);
+          return true;
+        })
+        .sort((a, b) => new Date(b.at) - new Date(a.at));
+      persist();
+      return { ok: true, count: state.sales.length };
+    },
+
+    applyRemoteMarketplaces(rows) {
+      if (!state || !Array.isArray(rows)) return 0;
+      let changed = 0;
+      rows.forEach((row) => {
+        const config = row && state.marketplaces[row.id];
+        if (!config) return;
+        config.apiConnected = row.api_connected === true;
+        config.enabled = config.apiConnected && row.enabled === true;
+        config.fees = normalizeFees({ commissionPct: row.commission_pct, fixedFee: row.fixed_fee });
+        config.credentials = normalizeCredentials({ ...config.credentials, account: row.account || '' });
+        config.lastSync = validIso(row.last_sync);
+        config.lastError = row.last_error ? String(row.last_error).slice(0, 300) : '';
+        config.updatedAt = validIso(row.updated_at) || config.updatedAt;
+        changed += 1;
+      });
+      persist();
+      return changed;
     },
 
     saveMarketplace(id, payload) {
