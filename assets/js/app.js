@@ -6,7 +6,7 @@
 
   const { Store, MARKETPLACES, SALES_CHANNELS, utils, Toast, Sound, Importer } = window.ERP;
 
-  const VIEWS = ['dashboard', 'sales', 'products', 'marketplaces', 'simulation', 'cash', 'reports'];
+  const VIEWS = ['dashboard', 'sales', 'products', 'purchases', 'customers', 'marketplaces', 'simulation', 'cash', 'reports'];
   const HASH_BY_VIEW = {
     dashboard: '#painel',
     products: '#produtos',
@@ -14,7 +14,9 @@
     simulation: '#simulacao',
     cash: '#caixa',
     sales: '#vendas',
-    reports: '#relatorios'
+    reports: '#relatorios',
+    purchases: '#compras',
+    customers: '#clientes'
   };
   const VIEW_BY_HASH = {
     painel: 'dashboard',
@@ -30,7 +32,10 @@
     cash: 'cash',
     vendas: 'sales',
     pedidos: 'sales',
-    relatorios: 'reports'
+    relatorios: 'reports',
+    compras: 'purchases',
+    fornecedores: 'purchases',
+    clientes: 'customers'
   };
 
   const $ = (selector, root) => (root || document).querySelector(selector);
@@ -762,12 +767,18 @@
     return els.productsTbody.querySelector(`[data-stock-input="${safe}"]`);
   }
 
+  // Cliques seguidos no +/− viram um único ajuste (uma linha no histórico).
+  const stepTimers = new Map();
   function handleStockStep(productId, step) {
     const input = stockInputFor(productId);
     const current = input ? Number(input.value) : 0;
     const next = Math.max(0, (Number.isFinite(current) ? current : 0) + step);
     if (input) input.value = String(next);
-    applyStock(productId, next);
+    clearTimeout(stepTimers.get(productId));
+    stepTimers.set(productId, setTimeout(() => {
+      stepTimers.delete(productId);
+      applyStock(productId, next);
+    }, 650));
   }
 
   function applyStock(productId, value) {
@@ -867,6 +878,8 @@
     renderSimChannels();
     if (window.ERP.Sales) window.ERP.Sales.render();
     if (window.ERP.Reports) window.ERP.Reports.render();
+    if (window.ERP.Purchases) window.ERP.Purchases.render();
+    if (window.ERP.Customers) window.ERP.Customers.render();
   }
 
   function renderChrome() {
@@ -1369,6 +1382,9 @@
                 <div class="prod-actions">
                   <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Ver preços por canal" aria-label="Preços por canal de ${utils.escapeHtml(product.name)}">
                     <svg class="icon"><use href="#i-tag"/></svg>
+                  </button>
+                  <button type="button" class="icon-btn" data-stock-history="${utils.escapeHtml(product.id)}" title="Histórico e ajuste de estoque" aria-label="Histórico de estoque de ${utils.escapeHtml(product.name)}">
+                    <svg class="icon"><use href="#i-history"/></svg>
                   </button>
                   <button type="button" class="icon-btn" data-edit-product="${utils.escapeHtml(product.id)}" title="Editar produto" aria-label="Editar ${utils.escapeHtml(product.name)}">
                     <svg class="icon"><use href="#i-pencil"/></svg>

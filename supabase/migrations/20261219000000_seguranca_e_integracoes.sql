@@ -112,20 +112,134 @@ create table if not exists public.integration_log (
 
 create index if not exists integration_log_created_idx on public.integration_log (created_at desc);
 
--- Baixa/estorno de estoque atômico por SKU (usado pelas integrações)
-create or replace function public.adjust_stock(p_sku text, p_delta integer)
+-- ---------------------------------------------------------------------
+-- 2b. Operação: kardex, clientes, fornecedores, compras, expedição
+-- ---------------------------------------------------------------------
+-- Expedição: vendas que já existiam (com mais de 3 dias) entram como entregues, só na primeira vez.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'sales' and column_name = 'fulfillment'
+  ) then
+    alter table public.sales add column fulfillment text not null default 'novo';
+    update public.sales set fulfillment = 'entregue' where sale_at < now() - interval '3 days';
+  end if;
+end $$;
+alter table public.sales add column if not exists fulfillment_at timestamptz;
+alter table public.sales add column if not exists tracking text;
+alter table public.sales add column if not exists customer_id text;
+alter table public.sales add column if not exists customer_name text;
+
+-- Kardex: toda entrada/saída de estoque (só inclusão).
+create table if not exists public.stock_movements (
+  id text primary key,
+  moved_at timestamptz not null default now(),
+  product_id text,
+  sku text,
+  name text,
+  delta integer not null,
+  qty_before integer,
+  qty_after integer,
+  reason text not null default 'ajuste',
+  ref text,
+  note text,
+  created_at timestamptz not null default now()
+);
+create index if not exists stock_movements_sku_idx on public.stock_movements (upper(sku), moved_at desc);
+create index if not exists stock_movements_moved_idx on public.stock_movements (moved_at desc);
+
+create table if not exists public.customers (
+  id text primary key,
+  name text not null,
+  doc text,
+  phone text,
+  email text,
+  city text,
+  note text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.suppliers (
+  id text primary key,
+  name text not null,
+  doc text,
+  phone text,
+  email text,
+  contact text,
+  lead_time_days integer,
+  note text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.purchases (
+  id text primary key,
+  number text,
+  supplier_id text,
+  supplier_name text,
+  status text not null default 'rascunho',
+  items jsonb not null default '[]'::jsonb,
+  freight numeric(12,2) not null default 0,
+  subtotal numeric(12,2) not null default 0,
+  total numeric(12,2) not null default 0,
+  expected_at timestamptz,
+  received_at timestamptz,
+  nfe_key text,
+  note text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['customers', 'suppliers', 'purchases'] loop
+    execute format('drop trigger if exists %I on public.%I', t || '_updated_at', t);
+    execute format('create trigger %I before update on public.%I for each row execute procedure public.set_updated_at()', t || '_updated_at', t);
+  end loop;
+end $$;
+
+-- Baixa/estorno de estoque atômico por SKU (usado pelas integrações), com kardex.
+drop function if exists public.adjust_stock(text, integer);
+create or replace function public.adjust_stock(
+  p_sku text,
+  p_delta integer,
+  p_reason text default 'mercadolivre',
+  p_ref text default null
+)
 returns integer
-language sql
+language plpgsql
 security definer
 set search_path = public
 as $$
-  update public.products
-     set stock = greatest(0, stock + p_delta)
+declare
+  v_id text;
+  v_name text;
+  v_before integer;
+  v_after integer;
+begin
+  select id, name, stock into v_id, v_name, v_before
+    from public.products
    where upper(sku) = upper(p_sku)
-  returning stock;
+   for update;
+  if v_id is null then
+    return null;
+  end if;
+  v_after := greatest(0, v_before + p_delta);
+  update public.products set stock = v_after where id = v_id;
+  if v_after <> v_before then
+    insert into public.stock_movements (id, product_id, sku, name, delta, qty_before, qty_after, reason, ref)
+    values ('m_srv_' || replace(gen_random_uuid()::text, '-', ''), v_id, p_sku, v_name,
+            v_after - v_before, v_before, v_after, coalesce(p_reason, 'mercadolivre'), p_ref);
+  end if;
+  return v_after;
+end;
 $$;
 
-revoke all on function public.adjust_stock(text, integer) from public, anon, authenticated;
+revoke all on function public.adjust_stock(text, integer, text, text) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 3. Row Level Security: só membros do ERP
@@ -139,12 +253,16 @@ alter table public.marketplace_listings enable row level security;
 alter table public.marketplace_tokens enable row level security;
 alter table public.oauth_states enable row level security;
 alter table public.integration_log enable row level security;
+alter table public.stock_movements enable row level security;
+alter table public.customers enable row level security;
+alter table public.suppliers enable row level security;
+alter table public.purchases enable row level security;
 
 do $$
 declare
   t text;
 begin
-  foreach t in array array['products', 'sales', 'marketplaces', 'sync_meta', 'cash_entries'] loop
+  foreach t in array array['products', 'sales', 'marketplaces', 'sync_meta', 'cash_entries', 'customers', 'suppliers', 'purchases'] loop
     execute format('drop policy if exists %I on public.%I', t || '_all', t);
     execute format('drop policy if exists %I on public.%I', t || '_members', t);
     execute format(
@@ -167,6 +285,17 @@ create policy integration_log_read on public.integration_log for select
   to authenticated using (public.is_erp_member());
 revoke all on public.integration_log from anon;
 grant select on public.integration_log to authenticated;
+
+-- Kardex: membros leem e incluem; ninguém altera nem apaga o histórico.
+drop policy if exists stock_movements_read on public.stock_movements;
+create policy stock_movements_read on public.stock_movements for select
+  to authenticated using (public.is_erp_member());
+drop policy if exists stock_movements_insert on public.stock_movements;
+create policy stock_movements_insert on public.stock_movements for insert
+  to authenticated with check (public.is_erp_member());
+revoke all on public.stock_movements from anon;
+revoke update, delete on public.stock_movements from authenticated;
+grant select, insert on public.stock_movements to authenticated;
 
 revoke all on public.marketplace_tokens from anon, authenticated;
 revoke all on public.oauth_states from anon, authenticated;
@@ -201,7 +330,7 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['products', 'sales', 'marketplaces', 'cash_entries', 'marketplace_listings'] loop
+  foreach t in array array['products', 'sales', 'marketplaces', 'cash_entries', 'marketplace_listings', 'stock_movements', 'purchases'] loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
     exception when duplicate_object then null;

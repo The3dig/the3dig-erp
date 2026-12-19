@@ -1,10 +1,11 @@
-const CACHE_NAME = 'the3dig-erp-v2.1.0';
+const CACHE_NAME = 'the3dig-erp-v2.2.0';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
   './assets/css/style.css',
   './assets/vendor/supabase-2.120.1.min.js',
+  './assets/fonts/inter-latin-wght.woff2',
   './assets/js/config.js',
   './assets/js/store.js',
   './assets/js/importer.js',
@@ -16,6 +17,10 @@ const APP_SHELL = [
   './assets/js/analytics.js',
   './assets/js/sales.js',
   './assets/js/reports.js',
+  './assets/js/nfe.js',
+  './assets/js/inventory.js',
+  './assets/js/purchases.js',
+  './assets/js/customers.js',
   './assets/icons/the3dig-icon.svg',
   './assets/icons/markets/mercadolivre.png',
   './assets/icons/markets/shopee.png',

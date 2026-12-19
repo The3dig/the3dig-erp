@@ -15,8 +15,11 @@
   ];
   const CHANNELS = [...SALES_CHANNELS.map((c) => ({ id: c.id, name: c.name })), ...EXTRA_CHANNELS];
 
-  const filters = { period: '30', channel: '', status: 'paid', query: '' };
+  const filters = { period: '30', channel: '', status: 'paid', fulfillment: '', query: '' };
+  const selected = new Set();
   let lines = [];
+  const FULFILL = Store.FULFILLMENT;
+  const fulfillLabel = (id) => (FULFILL.find((f) => f.id === id) || FULFILL[0]).label;
 
   function hooks() {
     return window.ERP.App || {};
@@ -50,8 +53,10 @@
       if (filters.channel && s.channel !== filters.channel) return false;
       if (filters.status === 'paid' && s.status === 'cancelled') return false;
       if (filters.status === 'cancelled' && s.status !== 'cancelled') return false;
+      if (filters.fulfillment === 'pendentes' && (s.status === 'cancelled' || !['novo', 'separado'].includes(s.fulfillment))) return false;
+      if (filters.fulfillment && filters.fulfillment !== 'pendentes' && s.fulfillment !== filters.fulfillment) return false;
       if (q) {
-        const hay = [s.channel, s.note, s.externalId, ...s.items.map((i) => `${i.sku} ${i.name}`)].join(' ').toLowerCase();
+        const hay = [s.channel, s.note, s.externalId, s.customerName, s.tracking, ...s.items.map((i) => `${i.sku} ${i.name}`)].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -62,6 +67,9 @@
     const body = $('#salesBody');
     if (!body || !Store.state) return;
     const list = filteredSales();
+    const visibleIds = new Set(list.slice(0, 300).map((s) => s.id));
+    [...selected].forEach((id) => { if (!visibleIds.has(id)) selected.delete(id); });
+    const toShip = Store.state.sales.filter((s) => s.status !== 'cancelled' && ['novo', 'separado'].includes(s.fulfillment)).length;
     const A = window.ERP.Analytics;
     const sum = A ? A.summary(list) : { revenue: 0, profit: 0, orders: 0, averageTicket: 0, marginPct: 0 };
     const channels = [...new Set(Store.state.sales.map((s) => s.channel).filter(Boolean))].sort();
@@ -85,6 +93,11 @@
           <option value="cancelled" ${filters.status === 'cancelled' ? 'selected' : ''}>Canceladas</option>
           <option value="all" ${filters.status === 'all' ? 'selected' : ''}>Todas</option>
         </select>
+        <select data-sales-filter="fulfillment" aria-label="Expedição">
+          <option value="">Toda expedição</option>
+          <option value="pendentes" ${filters.fulfillment === 'pendentes' ? 'selected' : ''}>A enviar (novo + separado)</option>
+          ${FULFILL.map((f) => `<option value="${f.id}" ${filters.fulfillment === f.id ? 'selected' : ''}>${f.label}</option>`).join('')}
+        </select>
       </div>
 
       <div class="cash-stats sales-stats">
@@ -92,13 +105,25 @@
         <div class="cash-stat tone-green"><span>Lucro (${utils.formatNumber(sum.marginPct)}%)</span><strong>${money(sum.profit)}</strong></div>
         <div class="cash-stat"><span>Pedidos</span><strong>${utils.formatNumber(sum.orders)}</strong></div>
         <div class="cash-stat"><span>Ticket médio</span><strong>${money(sum.averageTicket)}</strong></div>
+        <button type="button" class="cash-stat cash-stat-link ${toShip ? 'tone-amber' : ''}" data-sales-toship><span>A enviar</span><strong>${utils.formatNumber(toShip)}</strong></button>
+      </div>
+
+      <div class="bulk-bar ${selected.size ? 'is-on' : ''}" role="region" aria-label="Ações em lote">
+        <strong>${selected.size} selecionada(s)</strong>
+        <span class="bulk-sep"></span>
+        ${FULFILL.slice(1).map((f) => `<button type="button" class="btn btn-soft btn-sm" data-bulk-fulfill="${f.id}">Marcar ${f.label.toLowerCase()}</button>`).join('')}
+        <button type="button" class="btn btn-soft btn-sm" data-bulk-picking><svg class="icon"><use href="#i-print"/></svg> Lista de separação</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-bulk-clear>Limpar</button>
       </div>
 
       ${list.length ? `
         <div class="table-wrap">
           <table class="sales-table">
             <thead>
-              <tr><th>Data</th><th>Canal</th><th>Itens</th><th class="num">Total</th><th class="num">Lucro</th><th></th></tr>
+              <tr>
+                <th class="col-check"><input type="checkbox" data-sales-select-all aria-label="Selecionar todas" ${selected.size && selected.size === visibleIds.size ? 'checked' : ''}></th>
+                <th>Data</th><th>Canal / cliente</th><th>Itens</th><th>Expedição</th><th class="num">Total</th><th class="num">Lucro</th><th></th>
+              </tr>
             </thead>
             <tbody>
               ${list.slice(0, 300).map(rowHtml).join('')}
@@ -120,10 +145,16 @@
     const items = s.items.map((i) => `${i.qty}× ${esc(i.name)}`).join('<br>');
     const fromMl = String(s.id).startsWith('ml_');
     return `
-      <tr class="${cancelled ? 'is-cancelled' : ''}">
+      <tr class="${cancelled ? 'is-cancelled' : ''} ${selected.has(s.id) ? 'is-selected' : ''}">
+        <td class="col-check">${cancelled ? '' : `<input type="checkbox" data-sale-select="${esc(s.id)}" aria-label="Selecionar venda" ${selected.has(s.id) ? 'checked' : ''}>`}</td>
         <td class="nowrap">${esc(utils.formatDateTime(s.at))}</td>
-        <td>${esc(s.channel)}${s.note ? `<div class="muted small">${esc(s.note)}</div>` : ''}${fromMl ? `<div class="muted small">Pedido ${esc(s.externalId || '')}</div>` : ''}</td>
+        <td>${esc(s.channel)}${s.customerName ? `<div class="small">${esc(s.customerName)}</div>` : ''}${s.note ? `<div class="muted small">${esc(s.note)}</div>` : ''}${fromMl ? `<div class="muted small">Pedido ${esc(s.externalId || '')}</div>` : ''}</td>
         <td>${items}</td>
+        <td>${cancelled ? '—' : `
+          <select class="fulfill-select is-${esc(s.fulfillment)}" data-sale-fulfillment="${esc(s.id)}" aria-label="Status de expedição">
+            ${FULFILL.map((f) => `<option value="${f.id}" ${s.fulfillment === f.id ? 'selected' : ''}>${f.label}</option>`).join('')}
+          </select>
+          ${s.tracking ? `<div class="muted small">Rastreio ${esc(s.tracking)}</div>` : ''}`}</td>
         <td class="num">${money(s.total)}</td>
         <td class="num ${s.profit != null && s.profit < 0 ? 'cash-neg' : ''}">${s.profit == null ? '—' : money(s.profit)}</td>
         <td class="num">
@@ -136,9 +167,9 @@
   function exportCsv() {
     const list = filteredSales();
     const cell = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-    const rows = [['Data', 'Canal', 'Situação', 'SKU', 'Produto', 'Qtd', 'Preço unit.', 'Custo', 'Taxas', 'Lucro', 'Observação', 'Pedido']];
+    const rows = [['Data', 'Canal', 'Situação', 'Expedição', 'Cliente', 'SKU', 'Produto', 'Qtd', 'Preço unit.', 'Custo', 'Taxas', 'Lucro', 'Observação', 'Pedido']];
     list.forEach((s) => s.items.forEach((i) => rows.push([
-      utils.formatDateTime(s.at), s.channel, s.status === 'cancelled' ? 'cancelada' : 'válida',
+      utils.formatDateTime(s.at), s.channel, s.status === 'cancelled' ? 'cancelada' : 'válida', fulfillLabel(s.fulfillment), s.customerName || '',
       i.sku, i.name, i.qty, String(i.unitPrice).replace('.', ','), String(i.cost).replace('.', ','),
       String(i.fees).replace('.', ','), i.profit == null ? '' : String(i.profit).replace('.', ','), s.note || '', s.externalId || ''
     ])));
@@ -164,6 +195,42 @@
     }
     window.ERP.Toast.info('Venda cancelada', 'Itens devolvidos ao estoque.');
     changed();
+  }
+
+  function setFulfillment(ids, status) {
+    const result = Store.setFulfillment(ids, status);
+    if (result.count) {
+      window.ERP.Toast.success('Expedição atualizada', `${result.count} pedido(s) marcados como ${fulfillLabel(status).toLowerCase()}.`);
+      changed();
+    }
+  }
+
+  function printPicking(ids) {
+    const sales = Store.state.sales.filter((s) => ids.includes(s.id) && s.status !== 'cancelled');
+    if (!sales.length) {
+      window.ERP.Toast.info('Nada para separar', 'Selecione pedidos válidos.');
+      return;
+    }
+    const items = Store.pickingList(ids);
+    const stockOf = (sku) => {
+      const p = Store.state.products.find((x) => x.sku.toUpperCase() === String(sku).toUpperCase());
+      return p ? p.stock : '—';
+    };
+    const html = `
+      <h1>Lista de separação</h1>
+      <p class="sub">${sales.length} pedido(s) · ${items.reduce((s, i) => s + i.qty, 0)} unidade(s) · ${esc(utils.formatDateTime(new Date().toISOString()))}</p>
+      <table>
+        <thead><tr><th style="width:28px"></th><th>SKU</th><th>Produto</th><th class="num">Qtd</th><th class="num">Estoque</th></tr></thead>
+        <tbody>${items.map((i) => `<tr><td><span class="box"></span></td><td><strong>${esc(i.sku)}</strong></td><td>${esc(i.name)}</td><td class="num"><strong>${i.qty}</strong></td><td class="num">${esc(stockOf(i.sku))}</td></tr>`).join('')}</tbody>
+      </table>
+      <h1 style="margin-top:28px;font-size:15px">Pedidos</h1>
+      <table>
+        <thead><tr><th style="width:28px"></th><th>Pedido</th><th>Canal / cliente</th><th>Itens</th></tr></thead>
+        <tbody>${sales.map((s) => `<tr><td><span class="box"></span></td><td>${esc(s.externalId || s.id.slice(-8))}<div class="muted">${esc(utils.formatDateTime(s.at))}</div></td><td>${esc(s.channel)}${s.customerName ? `<div class="muted">${esc(s.customerName)}</div>` : ''}</td><td>${s.items.map((i) => `${i.qty}× ${esc(i.sku)} — ${esc(i.name)}`).join('<br>')}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="sign"><div>Separado por</div><div>Conferido por</div></div>`;
+    window.ERP.Print.document('Lista de separação', html);
+    if (window.confirm('Marcar estes pedidos como "Separado"?')) setFulfillment(ids, 'separado');
   }
 
   /* ------------------------------ registro ------------------------------ */
@@ -196,8 +263,9 @@
           </div>
           <div class="field-row">
             <label class="field"><span>Desconto total (R$)</span><input type="text" id="saleDiscount" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
-            <label class="field"><span>Cliente / observação</span><input type="text" id="saleNote" maxlength="200" placeholder="Ex: Ana — retirada" autocomplete="off"></label>
+            <label class="field"><span>Cliente <em>(opcional)</em></span><input type="text" id="saleCustomer" list="saleCustomerList" maxlength="90" placeholder="Nome do cliente" autocomplete="off"><datalist id="saleCustomerList"></datalist></label>
           </div>
+          <label class="field"><span>Observação</span><input type="text" id="saleNote" maxlength="200" placeholder="Ex: retirada na loja" autocomplete="off"></label>
           <label class="check-line"><input type="checkbox" id="saleToCash" checked> Lançar o valor no Caixa como receita recebida</label>
           <div class="sale-summary" id="saleSummary"></div>
           <p class="form-error" id="saleFormError" role="alert"></p>
@@ -226,6 +294,8 @@
     $('#saleFormError').textContent = '';
     $('#saleDiscount').value = '';
     $('#saleNote').value = '';
+    $('#saleCustomer').value = '';
+    $('#saleCustomerList').innerHTML = (Store.state.customers || []).map((c) => `<option value="${esc(c.name)}"></option>`).join('');
     $('#saleToCash').checked = true;
     $('#saleProductSearch').value = '';
     const now = new Date();
@@ -325,6 +395,7 @@
       items: lines.map((l) => ({ productId: l.productId, qty: l.qty, unitPrice: l.unitPrice })),
       discount: utils.parseMoney($('#saleDiscount').value || '0') || 0,
       note: $('#saleNote').value.trim(),
+      customerName: $('#saleCustomer').value.trim(),
       at: atValue ? new Date(atValue).toISOString() : undefined
     };
     let result = Store.registerSale(payload);
@@ -341,7 +412,7 @@
         direction: 'in',
         status: 'realizado',
         amount: result.sale.total,
-        description: `Venda ${result.sale.channel}${payload.note ? ` — ${payload.note}` : ''}`.slice(0, 140),
+        description: `Venda ${result.sale.channel}${result.sale.customerName ? ` — ${result.sale.customerName}` : (payload.note ? ` — ${payload.note}` : '')}`.slice(0, 140),
         channel: SALES_CHANNELS.some((c) => c.id === channelId) ? channelId : null,
         category: 'Venda',
         entryDate: utils.dateKey(new Date(result.sale.at)),
@@ -400,7 +471,37 @@
       if (e.target.closest('[data-new-sale]')) { openDialog(); return; }
       if (e.target.closest('[data-sales-export]')) { exportCsv(); return; }
       const cancel = e.target.closest('[data-sale-cancel]');
-      if (cancel) cancelSale(cancel.dataset.saleCancel);
+      if (cancel) { cancelSale(cancel.dataset.saleCancel); return; }
+      const bulk = e.target.closest('[data-bulk-fulfill]');
+      if (bulk) { setFulfillment([...selected], bulk.dataset.bulkFulfill); selected.clear(); render(); return; }
+      if (e.target.closest('[data-bulk-picking]')) { printPicking([...selected]); return; }
+      if (e.target.closest('[data-bulk-clear]')) { selected.clear(); render(); return; }
+      if (e.target.closest('[data-sales-toship]')) {
+        filters.fulfillment = 'pendentes';
+        filters.status = 'paid';
+        filters.period = 'all';
+        render();
+      }
+    });
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!t.dataset) return;
+      if (t.dataset.saleSelect) {
+        if (t.checked) selected.add(t.dataset.saleSelect); else selected.delete(t.dataset.saleSelect);
+        render();
+      } else if (t.dataset.salesSelectAll !== undefined) {
+        if (t.checked) filteredSales().slice(0, 300).filter((s) => s.status !== 'cancelled').forEach((s) => selected.add(s.id));
+        else selected.clear();
+        render();
+      } else if (t.dataset.saleFulfillment) {
+        const status = t.value;
+        if (status === 'enviado') {
+          const sale = Store.state.sales.find((s) => s.id === t.dataset.saleFulfillment);
+          const code = window.prompt('Código de rastreio (opcional):', sale && sale.tracking ? sale.tracking : '');
+          if (code != null && code.trim()) Store.setSaleTracking(t.dataset.saleFulfillment, code);
+        }
+        setFulfillment([t.dataset.saleFulfillment], status);
+      }
     });
     const onFilter = (e) => {
       const key = e.target.dataset && e.target.dataset.salesFilter;

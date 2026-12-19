@@ -438,6 +438,14 @@
       status: raw.status === 'cancelled' ? 'cancelled' : 'paid',
       externalId: raw.externalId ? String(raw.externalId).slice(0, 80) : null,
       note: raw.note ? String(raw.note).trim().slice(0, 200) : '',
+      // Vendas antigas (antes da expedição existir) contam como entregues, para não lotar "A enviar".
+      fulfillment: ['novo', 'separado', 'enviado', 'entregue'].includes(raw.fulfillment)
+        ? raw.fulfillment
+        : (validIso(raw.at) && Date.now() - new Date(raw.at).getTime() > 3 * 86400000 ? 'entregue' : 'novo'),
+      fulfillmentAt: validIso(raw.fulfillmentAt),
+      tracking: raw.tracking ? String(raw.tracking).trim().slice(0, 60) : '',
+      customerId: typeof raw.customerId === 'string' && raw.customerId ? raw.customerId : null,
+      customerName: raw.customerName ? String(raw.customerName).trim().slice(0, 90) : '',
       demo: raw.demo === true
     };
   }
@@ -548,7 +556,7 @@
       .filter(Boolean)
       .sort((a, b) => new Date(b.at) - new Date(a.at));
 
-    return {
+    return normalizeCollections({
       schemaVersion: SCHEMA_VERSION,
       createdAt: validIso(raw.createdAt) || new Date().toISOString(),
       products,
@@ -558,7 +566,7 @@
       ),
       marketplaces: mergeMarketplaces(raw.marketplaces),
       settings: normalizeSettings(raw.settings)
-    };
+    }, raw);
   }
 
   /* ---------------------------------------------------------
@@ -677,7 +685,11 @@
       sales: buildSeedSales(products, now),
       cashEntries: [],
       marketplaces: defaultMarketplaces(),
-      settings: { ...DEFAULT_SETTINGS }
+      settings: { ...DEFAULT_SETTINGS },
+      movements: [],
+      customers: [],
+      suppliers: [],
+      purchases: []
     };
   }
 
@@ -885,6 +897,7 @@
     const margin = priceMargin(product.price, totalCostOf(product), channelId);
 
     const qty = product.stock >= 12 && Math.random() < 0.3 ? 2 : 1;
+    const stockBefore = product.stock;
     product.stock = Math.max(0, product.stock - qty);
     product.updatedAt = new Date().toISOString();
 
@@ -912,7 +925,8 @@
       marginPct: total > 0 ? utils.round2((itemProfit / total) * 100) : 0
     };
 
-    state.sales.unshift(sale);
+    recordMovement(product, stockBefore, product.stock, 'venda', sale.id, 'Venda simulada');
+    state.sales.unshift(normalizeSale(sale));
     persist();
 
     return {
@@ -1045,6 +1059,7 @@
         : utils.round2(extraCost);
 
       if (existing) {
+        const stockBefore = existing.stock;
         Object.assign(existing, {
           sku,
           name,
@@ -1062,6 +1077,7 @@
           demo: false,
           updatedAt: now
         });
+        recordMovement(existing, stockBefore, existing.stock, 'ajuste', null, 'Edição do produto');
         persist();
         return {
           ok: true,
@@ -1089,6 +1105,7 @@
       };
 
       state.products.unshift(product);
+      recordMovement(product, 0, product.stock, 'inicial', null, 'Cadastro do produto');
       persist();
       return {
         ok: true,
@@ -1105,7 +1122,7 @@
       return true;
     },
 
-    updateStock(id, value) {
+    updateStock(id, value, reason, note) {
       const product = state.products.find((item) => item.id === id);
       if (!product) return { ok: false, error: 'Produto não encontrado.' };
       const stock = Number(value);
@@ -1115,6 +1132,7 @@
       const before = product.stock;
       product.stock = stock;
       product.updatedAt = new Date().toISOString();
+      recordMovement(product, before, stock, reason || 'ajuste', null, note || '');
       persist();
       return { ok: true, product, before };
     },
@@ -1193,7 +1211,11 @@
           if (ids.has(product.id)) product.id = utils.uid('p');
           ids.add(product.id);
         });
+        const previous = new Map(state.products.map((p) => [p.sku.toUpperCase(), p.stock]));
         state.products = normalized;
+        normalized.forEach((product) => {
+          recordMovement(product, previous.get(product.sku.toUpperCase()) || 0, product.stock, 'importacao', null, 'Planilha (substituir)');
+        });
         persist();
         return {
           ok: true,
@@ -1209,6 +1231,7 @@
       normalized.forEach(({ product, hasExtraCost }) => {
         const existing = state.products.find((item) => item.sku.toUpperCase() === product.sku.toUpperCase());
         if (existing) {
+          const stockBefore = existing.stock;
           Object.assign(existing, {
             name: product.name,
             price: product.price,
@@ -1226,10 +1249,12 @@
             demo: false,
             updatedAt: new Date().toISOString()
           });
+          recordMovement(existing, stockBefore, existing.stock, 'importacao', null, 'Planilha');
           updated += 1;
         } else {
           if (state.products.some((item) => item.id === product.id)) product.id = utils.uid('p');
           state.products.push(product);
+          recordMovement(product, 0, product.stock, 'importacao', null, 'Planilha');
           added += 1;
         }
       });
@@ -1565,10 +1590,16 @@
       });
 
       const now = new Date().toISOString();
+      const saleId = utils.uid('s');
       lines.forEach((l) => {
+        const before = l.product.stock;
         l.product.stock = Math.max(0, l.product.stock - l.qty);
         l.product.updatedAt = now;
+        recordMovement(l.product, before, l.product.stock, 'venda', saleId, channelName);
       });
+      const customer = data.customerId
+        ? state.customers.find((c) => c.id === data.customerId)
+        : (data.customerName ? StoreExtensions.ensureCustomer(data.customerName) : null);
 
       const total = utils.round2(gross - discount);
       // Diferença de arredondamento do rateio vai para o lucro do último item.
@@ -1576,7 +1607,9 @@
       if (drift) items[items.length - 1].profit = utils.round2(items[items.length - 1].profit + drift);
       const profit = utils.round2(items.reduce((s, i) => s + i.profit, 0));
       const sale = normalizeSale({
-        id: utils.uid('s'),
+        id: saleId,
+        customerId: customer ? customer.id : null,
+        customerName: customer ? customer.name : '',
         at: validIso(data.at) || now,
         channel: channelName,
         channelId: isMarket ? channelId : null,
@@ -1606,8 +1639,10 @@
         const product = state.products.find((p) => p.id === item.productId)
           || state.products.find((p) => p.sku.toUpperCase() === String(item.sku || '').toUpperCase());
         if (product) {
+          const before = product.stock;
           product.stock += item.qty;
           product.updatedAt = now;
+          recordMovement(product, before, product.stock, 'cancelamento', sale.id, '');
         }
       });
       sale.status = 'cancelled';
@@ -1743,7 +1778,11 @@
           sales: state.sales,
           cashEntries: state.cashEntries || [],
           marketplaces: state.marketplaces,
-          settings: state.settings
+          settings: state.settings,
+          movements: state.movements || [],
+          customers: state.customers || [],
+          suppliers: state.suppliers || [],
+          purchases: state.purchases || []
         }
       };
     },
@@ -1788,7 +1827,7 @@
         .filter(Boolean)
         .sort((a, b) => new Date(b.at) - new Date(a.at));
 
-      state = {
+      state = normalizeCollections({
         schemaVersion: SCHEMA_VERSION,
         createdAt: validIso(data.createdAt) || new Date().toISOString(),
         products,
@@ -1798,7 +1837,7 @@
         ),
         marketplaces: mergeMarketplaces(data.marketplaces),
         settings: normalizeSettings(data.settings)
-      };
+      }, data);
 
       persist();
 
@@ -1809,6 +1848,524 @@
       };
     }
   };
+
+  /* ---------------------------------------------------------
+     Kardex, clientes, fornecedores e compras
+     --------------------------------------------------------- */
+
+  const MAX_MOVEMENTS = 5000;
+  const MOVEMENT_REASONS = {
+    venda: 'Venda',
+    cancelamento: 'Cancelamento de venda',
+    ajuste: 'Ajuste manual',
+    inventario: 'Inventário',
+    compra: 'Recebimento de compra',
+    importacao: 'Importação de planilha',
+    inicial: 'Estoque inicial',
+    perda: 'Perda / avaria',
+    devolucao: 'Devolução de cliente',
+    mercadolivre: 'Mercado Livre'
+  };
+  const FULFILLMENT = [
+    { id: 'novo', label: 'Novo' },
+    { id: 'separado', label: 'Separado' },
+    { id: 'enviado', label: 'Enviado' },
+    { id: 'entregue', label: 'Entregue' }
+  ];
+  const PURCHASE_STATUS = {
+    rascunho: 'Rascunho',
+    enviado: 'Enviado ao fornecedor',
+    recebido: 'Recebido',
+    cancelado: 'Cancelado'
+  };
+
+  function text(value, max) {
+    return String(value == null ? '' : value).trim().slice(0, max);
+  }
+
+  function safeId(value, prefix) {
+    return typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : utils.uid(prefix);
+  }
+
+  function normalizeMovement(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const delta = Number(raw.delta);
+    if (!Number.isInteger(delta) || delta === 0) return null;
+    const before = Number(raw.before);
+    const after = Number(raw.after);
+    return {
+      id: safeId(raw.id, 'm'),
+      at: validIso(raw.at) || new Date().toISOString(),
+      productId: typeof raw.productId === 'string' ? raw.productId : null,
+      sku: text(raw.sku, 40),
+      name: text(raw.name, 90),
+      delta,
+      before: Number.isFinite(before) ? before : null,
+      after: Number.isFinite(after) ? after : null,
+      reason: MOVEMENT_REASONS[raw.reason] ? raw.reason : 'ajuste',
+      ref: raw.ref ? text(raw.ref, 80) : null,
+      note: text(raw.note, 200)
+    };
+  }
+
+  function normalizeCustomer(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const name = text(raw.name, 90);
+    if (!name) return null;
+    const now = new Date().toISOString();
+    return {
+      id: safeId(raw.id, 'cl'),
+      name,
+      doc: text(raw.doc, 20),
+      phone: text(raw.phone, 30),
+      email: text(raw.email, 120),
+      city: text(raw.city, 60),
+      note: text(raw.note, 300),
+      createdAt: validIso(raw.createdAt) || now,
+      updatedAt: validIso(raw.updatedAt) || now
+    };
+  }
+
+  function normalizeSupplier(raw) {
+    const base = normalizeCustomer(raw);
+    if (!base) return null;
+    base.id = safeId(raw.id, 'f');
+    base.contact = text(raw.contact, 60);
+    base.leadTimeDays = Number.isInteger(Number(raw.leadTimeDays)) && Number(raw.leadTimeDays) >= 0
+      ? Number(raw.leadTimeDays) : null;
+    delete base.city;
+    return base;
+  }
+
+  function normalizePurchase(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
+    const items = raw.items.map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const qty = Number(item.qty);
+      const unitCost = Number(item.unitCost);
+      const name = text(item.name, 120);
+      if (!name || !Number.isInteger(qty) || qty <= 0) return null;
+      if (!Number.isFinite(unitCost) || unitCost < 0) return null;
+      return {
+        productId: typeof item.productId === 'string' ? item.productId : null,
+        sku: text(item.sku, 40),
+        supplierCode: text(item.supplierCode, 60),
+        name,
+        qty,
+        unitCost: utils.round2(unitCost)
+      };
+    }).filter(Boolean);
+    if (!items.length) return null;
+    const freightNumber = Number(raw.freight);
+    const freight = Number.isFinite(freightNumber) && freightNumber > 0 ? utils.round2(freightNumber) : 0;
+    const subtotal = utils.round2(items.reduce((s, i) => s + i.qty * i.unitCost, 0));
+    const now = new Date().toISOString();
+    return {
+      id: safeId(raw.id, 'pc'),
+      number: text(raw.number, 30),
+      supplierId: typeof raw.supplierId === 'string' ? raw.supplierId : null,
+      supplierName: text(raw.supplierName, 90),
+      status: PURCHASE_STATUS[raw.status] ? raw.status : 'rascunho',
+      items,
+      freight,
+      subtotal,
+      total: utils.round2(subtotal + freight),
+      expectedAt: validIso(raw.expectedAt),
+      receivedAt: validIso(raw.receivedAt),
+      nfeKey: text(raw.nfeKey, 44).replace(/\D/g, ''),
+      note: text(raw.note, 300),
+      createdAt: validIso(raw.createdAt) || now,
+      updatedAt: validIso(raw.updatedAt) || now
+    };
+  }
+
+  function dedupeById(list) {
+    const seen = new Set();
+    return list.filter((item) => {
+      if (!item || seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }
+
+  function normalizeCollections(target, raw) {
+    target.movements = dedupeById((Array.isArray(raw.movements) ? raw.movements : []).map(normalizeMovement))
+      .sort((a, b) => new Date(b.at) - new Date(a.at))
+      .slice(0, MAX_MOVEMENTS);
+    target.customers = dedupeById((Array.isArray(raw.customers) ? raw.customers : []).map(normalizeCustomer))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    target.suppliers = dedupeById((Array.isArray(raw.suppliers) ? raw.suppliers : []).map(normalizeSupplier))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    target.purchases = dedupeById((Array.isArray(raw.purchases) ? raw.purchases : []).map(normalizePurchase))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return target;
+  }
+
+  /** Registra uma movimentação de estoque (kardex). Não persiste: quem chama persiste. */
+  function recordMovement(product, before, after, reason, ref, note) {
+    if (!state || !product) return null;
+    const delta = Number(after) - Number(before);
+    if (!Number.isInteger(delta) || delta === 0) return null;
+    if (!Array.isArray(state.movements)) state.movements = [];
+    const movement = normalizeMovement({
+      at: new Date().toISOString(),
+      productId: product.id,
+      sku: product.sku,
+      name: product.name,
+      delta,
+      before,
+      after,
+      reason,
+      ref,
+      note
+    });
+    state.movements.unshift(movement);
+    if (state.movements.length > MAX_MOVEMENTS) state.movements.length = MAX_MOVEMENTS;
+    return movement;
+  }
+
+  function findProductFor(item) {
+    if (!item) return null;
+    return (item.productId && state.products.find((p) => p.id === item.productId))
+      || (item.sku && state.products.find((p) => p.sku.toUpperCase() === String(item.sku).toUpperCase()))
+      || null;
+  }
+
+  function nextPurchaseNumber() {
+    const max = state.purchases.reduce((m, p) => {
+      const match = /^PC-(\d+)$/.exec(String(p.number));
+      const n = match ? Number(match[1]) : 0;
+      return Number.isFinite(n) && n > m ? n : m;
+    }, 0);
+    return `PC-${String(max + 1).padStart(4, '0')}`;
+  }
+
+  function replaceList(key, items, normalizer, sorter) {
+    if (!state) return { ok: false, count: 0 };
+    let list = dedupeById((Array.isArray(items) ? items : []).map(normalizer));
+    if (sorter) list = list.sort(sorter);
+    state[key] = list;
+    persist();
+    return { ok: true, count: list.length };
+  }
+
+  const StoreExtensions = {
+    MOVEMENT_REASONS,
+    FULFILLMENT,
+    PURCHASE_STATUS,
+
+    /* ---------- kardex ---------- */
+
+    movementsFor(productId, limit) {
+      if (!state) return [];
+      const list = state.movements.filter((m) => m.productId === productId);
+      return limit ? list.slice(0, limit) : list;
+    },
+
+    /** Ajuste com motivo (inventário, perda, devolução...). */
+    adjustStock(id, newStock, reason, note) {
+      const product = state && state.products.find((p) => p.id === id);
+      if (!product) return { ok: false, error: 'Produto não encontrado.' };
+      const stock = Number(newStock);
+      if (!Number.isInteger(stock) || stock < 0) {
+        return { ok: false, error: 'Informe uma quantidade inteira maior ou igual a zero.' };
+      }
+      const before = product.stock;
+      if (stock === before) return { ok: true, product, before, unchanged: true };
+      product.stock = stock;
+      product.updatedAt = new Date().toISOString();
+      recordMovement(product, before, stock, MOVEMENT_REASONS[reason] ? reason : 'ajuste', null, note);
+      persist();
+      return { ok: true, product, before };
+    },
+
+    replaceMovements(items) {
+      // O banco guarda tudo; o aparelho mantém só as mais recentes.
+      const result = replaceList('movements', items, normalizeMovement, (a, b) => new Date(b.at) - new Date(a.at));
+      if (state.movements.length > MAX_MOVEMENTS) {
+        state.movements.length = MAX_MOVEMENTS;
+        persist();
+      }
+      return result;
+    },
+
+    /* ---------- expedição ---------- */
+
+    setFulfillment(ids, status) {
+      if (!state || !FULFILLMENT.some((f) => f.id === status)) return { ok: false, count: 0 };
+      const set = new Set(Array.isArray(ids) ? ids : [ids]);
+      const now = new Date().toISOString();
+      let count = 0;
+      state.sales.forEach((sale) => {
+        if (!set.has(sale.id) || sale.status === 'cancelled' || sale.fulfillment === status) return;
+        sale.fulfillment = status;
+        sale.fulfillmentAt = now;
+        count += 1;
+      });
+      if (count) persist();
+      return { ok: true, count };
+    },
+
+    setSaleTracking(id, code) {
+      const sale = state && state.sales.find((s) => s.id === id);
+      if (!sale) return { ok: false };
+      sale.tracking = text(code, 60);
+      persist();
+      return { ok: true, sale };
+    },
+
+    /** Itens a separar (somados por SKU) dos pedidos informados. */
+    pickingList(ids) {
+      const set = new Set(ids);
+      const map = new Map();
+      state.sales.filter((s) => set.has(s.id) && s.status !== 'cancelled').forEach((sale) => {
+        sale.items.forEach((item) => {
+          const key = (item.sku || item.name).toUpperCase();
+          const row = map.get(key) || { sku: item.sku, name: item.name, qty: 0, orders: [] };
+          row.qty += item.qty;
+          row.orders.push(sale.externalId || sale.id);
+          map.set(key, row);
+        });
+      });
+      return [...map.values()].sort((a, b) => String(a.sku).localeCompare(String(b.sku)));
+    },
+
+    /* ---------- clientes ---------- */
+
+    saveCustomer(input) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const data = input && typeof input === 'object' ? input : {};
+      if (!text(data.name, 90)) return { ok: false, errors: { name: 'Informe o nome do cliente.' } };
+      const email = text(data.email, 120);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return { ok: false, errors: { email: 'E-mail inválido.' } };
+      }
+      const existing = data.id ? state.customers.find((c) => c.id === data.id) : null;
+      const now = new Date().toISOString();
+      const customer = normalizeCustomer({ ...(existing || {}), ...data, id: existing ? existing.id : undefined, updatedAt: now });
+      if (existing) Object.assign(existing, customer);
+      else state.customers.push(customer);
+      state.customers.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      persist();
+      return { ok: true, customer: existing || customer, created: !existing };
+    },
+
+    /** Acha pelo nome exato (sem diferenciar maiúsculas) ou cria. */
+    ensureCustomer(name) {
+      const clean = text(name, 90);
+      if (!clean || !state) return null;
+      const found = state.customers.find((c) => c.name.toLowerCase() === clean.toLowerCase());
+      if (found) return found;
+      return StoreExtensions.saveCustomer({ name: clean }).customer;
+    },
+
+    deleteCustomer(id) {
+      const index = state.customers.findIndex((c) => c.id === id);
+      if (index < 0) return false;
+      state.customers.splice(index, 1);
+      persist();
+      return true;
+    },
+
+    customerStats() {
+      const stats = new Map();
+      state.sales.forEach((sale) => {
+        if (sale.status === 'cancelled' || !sale.customerId) return;
+        const row = stats.get(sale.customerId) || { orders: 0, total: 0, profit: 0, lastAt: null };
+        row.orders += 1;
+        row.total = utils.round2(row.total + sale.total);
+        row.profit = utils.round2(row.profit + (Number(sale.profit) || 0));
+        if (!row.lastAt || new Date(sale.at) > new Date(row.lastAt)) row.lastAt = sale.at;
+        stats.set(sale.customerId, row);
+      });
+      return state.customers.map((c) => ({
+        ...c,
+        ...(stats.get(c.id) || { orders: 0, total: 0, profit: 0, lastAt: null }),
+        ticket: stats.get(c.id) ? utils.round2(stats.get(c.id).total / stats.get(c.id).orders) : 0
+      }));
+    },
+
+    replaceCustomers(items) {
+      return replaceList('customers', items, normalizeCustomer, (a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    },
+
+    /* ---------- fornecedores ---------- */
+
+    saveSupplier(input) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const data = input && typeof input === 'object' ? input : {};
+      if (!text(data.name, 90)) return { ok: false, errors: { name: 'Informe o nome do fornecedor.' } };
+      const existing = data.id ? state.suppliers.find((s) => s.id === data.id) : null;
+      const supplier = normalizeSupplier({ ...(existing || {}), ...data, id: existing ? existing.id : undefined, updatedAt: new Date().toISOString() });
+      if (existing) Object.assign(existing, supplier);
+      else state.suppliers.push(supplier);
+      state.suppliers.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      persist();
+      return { ok: true, supplier: existing || supplier, created: !existing };
+    },
+
+    ensureSupplier(name, doc) {
+      const clean = text(name, 90);
+      if (!clean || !state) return null;
+      const digits = String(doc || '').replace(/\D/g, '');
+      const found = state.suppliers.find((s) => (digits && s.doc.replace(/\D/g, '') === digits)
+        || s.name.toLowerCase() === clean.toLowerCase());
+      if (found) return found;
+      return StoreExtensions.saveSupplier({ name: clean, doc: digits }).supplier;
+    },
+
+    deleteSupplier(id) {
+      const index = state.suppliers.findIndex((s) => s.id === id);
+      if (index < 0) return false;
+      state.suppliers.splice(index, 1);
+      persist();
+      return true;
+    },
+
+    replaceSuppliers(items) {
+      return replaceList('suppliers', items, normalizeSupplier, (a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    },
+
+    /* ---------- compras ---------- */
+
+    savePurchase(input) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const data = input && typeof input === 'object' ? input : {};
+      const existing = data.id ? state.purchases.find((p) => p.id === data.id) : null;
+      if (existing && (existing.status === 'recebido' || existing.status === 'cancelado')) {
+        return { ok: false, error: 'Pedidos recebidos ou cancelados não podem ser editados.' };
+      }
+      const supplier = data.supplierId ? state.suppliers.find((s) => s.id === data.supplierId) : null;
+      const purchase = normalizePurchase({
+        ...(existing || {}),
+        ...data,
+        id: existing ? existing.id : undefined,
+        number: existing ? existing.number : (data.number || nextPurchaseNumber()),
+        supplierName: supplier ? supplier.name : (data.supplierName || (existing && existing.supplierName) || ''),
+        status: existing ? (data.status || existing.status) : (data.status || 'rascunho'),
+        receivedAt: null,
+        updatedAt: new Date().toISOString()
+      });
+      if (!purchase) return { ok: false, error: 'Adicione ao menos um item com quantidade e custo.' };
+      if (purchase.status === 'recebido') purchase.status = 'enviado';
+      if (existing) Object.assign(existing, purchase);
+      else state.purchases.unshift(purchase);
+      persist();
+      return { ok: true, purchase: existing || purchase, created: !existing };
+    },
+
+    /** Monta um rascunho com as sugestões de reposição ([{productId, qty}]). */
+    purchaseFromSuggestions(lines, supplierId) {
+      const items = (Array.isArray(lines) ? lines : []).map((line) => {
+        const product = state.products.find((p) => p.id === line.productId);
+        if (!product || !(line.qty > 0)) return null;
+        return { productId: product.id, sku: product.sku, name: product.name, qty: Math.ceil(line.qty), unitCost: product.cost };
+      }).filter(Boolean);
+      if (!items.length) return { ok: false, error: 'Nenhum item para comprar.' };
+      return StoreExtensions.savePurchase({ supplierId: supplierId || null, items, note: 'Gerado pela sugestão de reposição.' });
+    },
+
+    /**
+     * Recebe a compra: soma ao estoque, recalcula o custo médio ponderado
+     * (frete rateado pelo valor) e grava o kardex. Itens sem produto no
+     * catálogo podem ser criados (createMissing).
+     */
+    receivePurchase(id, options) {
+      const opts = options || {};
+      const purchase = state && state.purchases.find((p) => p.id === id);
+      if (!purchase) return { ok: false, error: 'Pedido de compra não encontrado.' };
+      if (purchase.status === 'recebido') return { ok: false, error: 'Este pedido já foi recebido.' };
+      if (purchase.status === 'cancelado') return { ok: false, error: 'Este pedido está cancelado.' };
+
+      const missing = purchase.items.filter((item) => !findProductFor(item));
+      if (missing.length && !opts.createMissing) {
+        return {
+          ok: false,
+          needsProducts: true,
+          missing,
+          error: `${missing.length} item(ns) não existem no catálogo: ${missing.map((i) => i.sku || i.name).join(', ')}.`
+        };
+      }
+
+      const now = new Date().toISOString();
+      const created = [];
+      const updated = [];
+      purchase.items.forEach((item) => {
+        const share = purchase.subtotal > 0 ? (item.qty * item.unitCost) / purchase.subtotal : 0;
+        const landedUnit = utils.round2(item.unitCost + (purchase.freight * share) / item.qty);
+        let product = findProductFor(item);
+        if (!product) {
+          let sku = item.sku || item.supplierCode || utils.uid('SKU').slice(0, 12).toUpperCase();
+          while (state.products.some((p) => p.sku.toUpperCase() === sku.toUpperCase())) sku = `${sku}-N`;
+          product = normalizeProduct({ sku, name: item.name.slice(0, 90), price: 0, cost: landedUnit, stock: 0, minStock: 0, demo: false });
+          state.products.push(product);
+          created.push(product);
+        }
+        const before = product.stock;
+        const oldCost = Number(product.cost) || 0;
+        const newStock = before + item.qty;
+        product.cost = before > 0 && oldCost > 0
+          ? utils.round2((before * oldCost + item.qty * landedUnit) / newStock)
+          : landedUnit;
+        product.stock = newStock;
+        product.updatedAt = now;
+        item.productId = product.id;
+        item.sku = product.sku;
+        recordMovement(product, before, newStock, 'compra', purchase.number || purchase.id,
+          purchase.supplierName ? `Fornecedor: ${purchase.supplierName}` : '');
+        updated.push({ sku: product.sku, qty: item.qty, cost: product.cost, oldCost });
+      });
+
+      purchase.status = 'recebido';
+      purchase.receivedAt = validIso(opts.receivedAt) || now;
+      purchase.updatedAt = now;
+
+      let cashEntry = null;
+      if (opts.launchCash && Store.saveCashEntry) {
+        const result = Store.saveCashEntry({
+          direction: 'out',
+          status: opts.cashStatus === 'realizado' ? 'realizado' : 'previsto',
+          amount: purchase.total,
+          description: `Compra ${purchase.number}${purchase.supplierName ? ` · ${purchase.supplierName}` : ''}`,
+          category: 'Compra de estoque',
+          entryDate: (opts.dueDate || now).slice(0, 10)
+        });
+        cashEntry = result && result.entry ? result.entry : null;
+      }
+      persist();
+      return { ok: true, purchase, created, updated, cashEntry };
+    },
+
+    setPurchaseStatus(id, status) {
+      const purchase = state && state.purchases.find((p) => p.id === id);
+      if (!purchase) return { ok: false, error: 'Pedido não encontrado.' };
+      if (purchase.status === 'recebido') return { ok: false, error: 'Pedido já recebido; o estoque já foi lançado.' };
+      if (!['rascunho', 'enviado', 'cancelado'].includes(status)) return { ok: false, error: 'Status inválido.' };
+      purchase.status = status;
+      purchase.updatedAt = new Date().toISOString();
+      persist();
+      return { ok: true, purchase };
+    },
+
+    deletePurchase(id) {
+      const index = state.purchases.findIndex((p) => p.id === id);
+      if (index < 0) return { ok: false };
+      if (state.purchases[index].status === 'recebido') {
+        return { ok: false, error: 'Pedidos recebidos ficam no histórico. Cancele em vez de excluir.' };
+      }
+      state.purchases.splice(index, 1);
+      persist();
+      return { ok: true };
+    },
+
+    replacePurchases(items) {
+      return replaceList('purchases', items, normalizePurchase, (a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    },
+
+    _normalize: { normalizeMovement, normalizeCustomer, normalizeSupplier, normalizePurchase }
+  };
+
+  Object.assign(Store, StoreExtensions);
 
   window.ERP = {
     Store,

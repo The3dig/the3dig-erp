@@ -209,6 +209,11 @@
       status: sale.status === 'cancelled' ? 'cancelled' : 'paid',
       external_id: sale.externalId || null,
       note: sale.note || null,
+      fulfillment: sale.fulfillment || 'novo',
+      fulfillment_at: sale.fulfillmentAt || null,
+      tracking: sale.tracking || null,
+      customer_id: sale.customerId || null,
+      customer_name: sale.customerName || null,
       demo: sale.demo === true
     };
   }
@@ -226,6 +231,11 @@
       status: row.status,
       externalId: row.external_id,
       note: row.note || '',
+      fulfillment: row.fulfillment,
+      fulfillmentAt: row.fulfillment_at,
+      tracking: row.tracking || '',
+      customerId: row.customer_id,
+      customerName: row.customer_name || '',
       demo: row.demo === true
     };
   }
@@ -239,6 +249,46 @@
       fixed_fee: Number((cfg.fees && cfg.fees.fixedFee) || 0)
     };
   }
+
+  // Mapeamento simples camelCase <-> snake_case para as tabelas novas.
+  function mapper(fields) {
+    const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+    return {
+      toRow(item) {
+        const row = {};
+        fields.forEach((k) => {
+          const v = item[k];
+          row[snake(k)] = v === undefined || v === '' ? null : v;
+        });
+        return row;
+      },
+      fromRow(row) {
+        const item = {};
+        fields.forEach((k) => {
+          const v = row[snake(k)];
+          if (v !== null && v !== undefined) item[k] = v;
+        });
+        return item;
+      }
+    };
+  }
+
+  const MAPS = {
+    stock_movements: mapper(['id', 'at', 'productId', 'sku', 'name', 'delta', 'before', 'after', 'reason', 'ref', 'note']),
+    customers: mapper(['id', 'name', 'doc', 'phone', 'email', 'city', 'note', 'createdAt']),
+    suppliers: mapper(['id', 'name', 'doc', 'phone', 'email', 'contact', 'leadTimeDays', 'note', 'createdAt']),
+    purchases: mapper(['id', 'number', 'supplierId', 'supplierName', 'status', 'items', 'freight', 'subtotal', 'total',
+      'expectedAt', 'receivedAt', 'nfeKey', 'note', 'createdAt'])
+  };
+  // Colunas que existem no banco com nome diferente.
+  const movementToRow = (m) => {
+    const row = MAPS.stock_movements.toRow(m);
+    row.moved_at = row.at; delete row.at;
+    row.qty_before = row.before; delete row.before;
+    row.qty_after = row.after; delete row.after;
+    return row;
+  };
+  const movementFromRow = (r) => MAPS.stock_movements.fromRow({ ...r, at: r.moved_at, before: r.qty_before, after: r.qty_after });
 
   const TABLES = {
     products: {
@@ -257,8 +307,49 @@
       local: () => Object.entries(Store().state.marketplaces).map(([id, cfg]) => marketplaceRow(id, cfg)),
       conflict: 'id',
       noDelete: true
+    },
+    // Kardex é só de inclusão: o aparelho guarda as mais recentes, o banco guarda tudo.
+    stock_movements: {
+      local: () => (Store().state.movements || []).map(movementToRow),
+      fromRow: movementFromRow,
+      replace: (items) => Store().replaceMovements(items),
+      order: 'moved_at.desc',
+      conflict: 'id',
+      // Histórico não pode ser alterado: insere ignorando o que já existe (não exige UPDATE).
+      prefer: 'resolution=ignore-duplicates,return=minimal',
+      noDelete: true,
+      optional: true
+    },
+    customers: {
+      local: () => (Store().state.customers || []).map(MAPS.customers.toRow),
+      fromRow: MAPS.customers.fromRow,
+      replace: (items) => Store().replaceCustomers(items),
+      order: 'name.asc',
+      conflict: 'id',
+      optional: true
+    },
+    suppliers: {
+      local: () => (Store().state.suppliers || []).map(MAPS.suppliers.toRow),
+      fromRow: MAPS.suppliers.fromRow,
+      replace: (items) => Store().replaceSuppliers(items),
+      order: 'name.asc',
+      conflict: 'id',
+      optional: true
+    },
+    purchases: {
+      local: () => (Store().state.purchases || []).map(MAPS.purchases.toRow),
+      fromRow: MAPS.purchases.fromRow,
+      replace: (items) => Store().replacePurchases(items),
+      order: 'created_at.desc',
+      conflict: 'id',
+      optional: true
     }
   };
+
+  // Tabela ainda não criada no banco (migração não rodada): ignora em vez de travar a sync.
+  function isMissingTable(error) {
+    return error && (error.status === 404 || /PGRST205|42P01/.test(String(error.message)));
+  }
 
   /* --------------------------- envio --------------------------- */
 
@@ -274,7 +365,7 @@
     if (changed.length) {
       await request(`${name}?on_conflict=${conflict}`, {
         method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        headers: { Prefer: spec.prefer || 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify(changed)
       });
     }
@@ -303,7 +394,13 @@
     const hashes = readHashes() || {};
     const result = {};
     for (const name of Object.keys(TABLES)) {
-      const out = await pushTable(name, hashes[name]);
+      let out;
+      try {
+        out = await pushTable(name, hashes[name]);
+      } catch (error) {
+        if (TABLES[name].optional && isMissingTable(error)) continue;
+        throw error;
+      }
       hashes[name] = out.hashes;
       result[name] = out.sent;
       result[`${name}Deleted`] = out.deleted;
@@ -319,7 +416,7 @@
       sales: result.sales,
       cash: result.cash_entries,
       marketplaces: result.marketplaces,
-      deleted: result.productsDeleted + result.cash_entriesDeleted + result.salesDeleted
+      deleted: (result.productsDeleted || 0) + (result.cash_entriesDeleted || 0) + (result.salesDeleted || 0)
     };
   }
 
@@ -356,6 +453,28 @@
     if (marketRows.length) {
       store.applyRemoteMarketplaces(marketRows);
       hashes.marketplaces = hashesFor(TABLES.marketplaces.local());
+    }
+    // Tabelas novas (kardex, clientes, fornecedores, compras).
+    for (const name of Object.keys(TABLES).filter((n) => TABLES[n].replace)) {
+      const spec = TABLES[name];
+      let rows;
+      try {
+        rows = await fetchAll(name, spec.order);
+      } catch (error) {
+        if (spec.optional && isMissingTable(error)) continue;
+        throw error;
+      }
+      if (!authoritative && !rows.length) continue;
+      if (spec.noDelete) {
+        // Junta o que veio do banco com o que ainda não subiu.
+        const remoteIds = new Set(rows.map((r) => r.id));
+        const localOnly = spec.local().filter((r) => !remoteIds.has(r.id));
+        spec.replace([...localOnly, ...rows].map(spec.fromRow));
+        hashes[name] = hashesFor(spec.local().filter((r) => remoteIds.has(r.id)));
+      } else {
+        spec.replace(rows.map(spec.fromRow));
+        hashes[name] = hashesFor(spec.local());
+      }
     }
     writeHashes(hashes);
     return { products: productRows.length, cash: cashRows.length, sales: saleRows.length };
@@ -429,7 +548,7 @@
       realtimeChannel = null;
     }
     realtimeChannel = sb.channel('the3dig-live');
-    ['products', 'sales', 'marketplaces', 'cash_entries', 'marketplace_listings'].forEach((table) => {
+    ['products', 'sales', 'marketplaces', 'cash_entries', 'marketplace_listings', 'stock_movements', 'purchases'].forEach((table) => {
       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
         if (typeof onChange === 'function') onChange(table, payload);
       });
@@ -519,6 +638,6 @@
     flushBeforeLogout,
     startRealtime,
     hasPendingPush,
-    _internals: { fingerprint, productRow, productFromRow, cashRow, saleRow, saleFromRow }
+    _internals: { fingerprint, productRow, productFromRow, cashRow, saleRow, saleFromRow, movementToRow, movementFromRow, MAPS, TABLES }
   };
 })();

@@ -115,6 +115,7 @@ export function saleFromOrder(order, productsBySku, skuByListing) {
       margin_pct: profit != null && total > 0 ? round2((profit / total) * 100) : null,
       status: order.status === 'cancelled' ? 'cancelled' : 'paid',
       external_id: String(order.id),
+      customer_name: order.buyer && order.buyer.nickname ? String(order.buyer.nickname).slice(0, 90) : null,
       demo: false
     },
     unknown

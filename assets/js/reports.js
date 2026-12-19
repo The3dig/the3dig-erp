@@ -90,6 +90,9 @@
     const toBuy = coverage.filter((c) => c.suggestion > 0);
     const buyCost = toBuy.reduce((s, c) => s + c.suggestionCost, 0);
     const deadCapital = dead.reduce((s, d) => s + d.capital, 0);
+    const dre = A.dre(sales, Store.state.cashEntries || [], r.start, r.end);
+    const pct = (v) => (dre.revenue > 0 ? `${utils.formatNumber(utils.round2((v / dre.revenue) * 100))}%` : '—');
+    const dreRow = (label, v, cls) => `<tr class="${cls || ''}"><td>${label}</td><td class="num">${money(v)}</td><td class="num muted">${pct(Math.abs(v))}</td></tr>`;
 
     body.innerHTML = `
       <div class="sales-filters">
@@ -109,6 +112,23 @@
         <article class="kpi"><div class="kpi-top"><span class="kpi-label">Pedidos</span></div>
           <div class="kpi-value">${utils.formatNumber(sum.orders)}</div><div class="kpi-sub">ticket médio ${money(sum.averageTicket)}</div></article>
       </div>
+
+      <section class="card report-card">
+        <div class="card-head"><div><h2>DRE gerencial</h2>
+          <p class="muted small">${esc(r.label)} · resultado = vendas − taxas − custo dos produtos − despesas do Caixa</p></div></div>
+        <div class="table-wrap"><table class="report-table dre-table">
+          <thead><tr><th></th><th class="num">Valor</th><th class="num">% receita</th></tr></thead>
+          <tbody>
+            ${dreRow('Receita bruta de vendas', dre.revenue, 'dre-strong')}
+            ${dreRow('(−) Taxas e comissões dos canais', -dre.fees)}
+            ${dreRow('(−) Custo dos produtos vendidos (CMV)', -dre.cost)}
+            ${dreRow('= Lucro bruto', dre.grossProfit, 'dre-total')}
+            ${dre.expenses.map((e) => dreRow(`(−) ${esc(e.category)}`, -e.amount, 'dre-sub')).join('') || '<tr class="dre-sub"><td class="muted">(−) Despesas operacionais</td><td class="num muted">nenhuma lançada</td><td></td></tr>'}
+            ${dreRow('= Resultado do período', dre.result, `dre-total ${dre.result < 0 ? 'is-neg' : 'is-pos'}`)}
+          </tbody>
+        </table></div>
+        <p class="form-hint">Despesas vêm dos lançamentos <strong>realizados</strong> de saída no Caixa. "Compra de estoque" não entra (vira CMV quando o produto é vendido) nem "Taxa de marketplace" (já descontada em cada venda).</p>
+      </section>
 
       <section class="card report-card">
         <div class="card-head"><div><h2>Faturamento por dia</h2><p class="muted small">${esc(r.label)} · passe o mouse nas barras</p></div></div>
@@ -141,6 +161,7 @@
       <section class="card report-card">
         <div class="card-head">
           <div><h2>Previsão de ruptura e sugestão de compra</h2>
+            <p class="muted small"><a href="#compras" data-goto-restock>Gerar pedido de compra →</a></p>
             <p class="muted small">baseado nas vendas dos últimos 30 dias · cobre o prazo do fornecedor + 30 dias
               ${toBuy.length ? ` · comprar tudo custa <strong>${money(buyCost)}</strong>` : ''}</p></div>
           <label class="inline-field">Prazo do fornecedor

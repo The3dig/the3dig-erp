@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { makeBrowser } from './helpers/browser.mjs';
 
 // Banco falso que entende o suficiente do PostgREST para os testes.
-function fakeSupabase() {
+function fakeSupabase({ legacy = false } = {}) {
   const db = { products: new Map(), cash_entries: new Map(), sales: new Map(), marketplaces: new Map(), sync_meta: new Map() };
+  if (!legacy) ['stock_movements', 'customers', 'suppliers', 'purchases'].forEach((t) => { db[t] = new Map(); });
   const calls = [];
   async function fetch(url, init = {}) {
     const u = new URL(url);
@@ -13,6 +14,7 @@ function fakeSupabase() {
     calls.push({ method, table, url, body: init.body ? JSON.parse(init.body) : null, headers: init.headers });
     assert.equal(init.headers.Authorization, 'Bearer user-token', 'toda chamada usa o token do usuário');
     const ok = (data, status = 200) => ({ ok: true, status, text: async () => (data == null ? '' : JSON.stringify(data)) });
+    if (!db[table]) return { ok: false, status: 404, statusText: 'Not Found', text: async () => '{"code":"PGRST205"}' };
     if (method === 'GET') {
       return ok([...db[table].values()]);
     }
@@ -30,8 +32,8 @@ function fakeSupabase() {
   return { db, calls, fetch };
 }
 
-function setup() {
-  const sb = fakeSupabase();
+function setup(opts) {
+  const sb = fakeSupabase(opts);
   const browser = makeBrowser({ fetch: sb.fetch });
   browser.load('assets/js/supabase-sync.js');
   const { Store, SupabaseSync } = browser.window.ERP;
@@ -115,4 +117,36 @@ test('anexos: aceita formato novo e URLs públicas antigas', () => {
     'cash/c1/1-nota fiscal.pdf'
   );
   assert.equal(Sync.receiptPath('https://outro-site.com/a.pdf'), null);
+});
+
+test('kardex, clientes e compras sobem e voltam do banco', async () => {
+  const { Store, Sync, db } = setup();
+  const p = Store.saveProduct(product('KX-1')).product;
+  Store.adjustStock(p.id, 2, 'perda', 'quebrou');
+  Store.saveCustomer({ name: 'Cliente Z', phone: '11 9999' });
+  Store.savePurchase({ supplierName: 'F', items: [{ productId: p.id, sku: 'KX-1', name: p.name, qty: 3, unitCost: 9 }] });
+  await Sync.pushAll();
+  assert.equal(db.stock_movements.size, 2);
+  const row = [...db.stock_movements.values()].find((r) => r.reason === 'perda');
+  assert.equal(row.qty_before, 5);
+  assert.equal(row.qty_after, 2);
+  assert.equal(row.product_id, p.id);
+  assert.equal(db.customers.size, 1);
+  assert.equal([...db.purchases.values()][0].items.length, 1);
+  // Movimento criado no servidor (ex.: venda do Mercado Livre) aparece no aparelho.
+  db.stock_movements.set('m_srv', { id: 'm_srv', moved_at: new Date().toISOString(), product_id: p.id, sku: 'KX-1', delta: -1, qty_before: 2, qty_after: 1, reason: 'mercadolivre' });
+  await Sync.pullAll();
+  assert.equal(Store.movementsFor(p.id).length, 3);
+  assert.equal(Store.state.customers[0].phone, '11 9999');
+  assert.equal(Store.state.purchases.length, 1);
+});
+
+test('banco sem as tabelas novas (migração antiga) não trava a sincronização', async () => {
+  const { Store, Sync, db } = setup({ legacy: true });
+  Store.saveProduct(product('OLD-1'));
+  Store.saveCustomer({ name: 'Sem tabela' });
+  await Sync.pushAll();
+  assert.equal(db.products.size, 1);
+  await Sync.pullAll();
+  assert.equal(Store.state.products.length, 1);
 });

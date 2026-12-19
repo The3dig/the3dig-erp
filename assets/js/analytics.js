@@ -180,7 +180,45 @@
     };
   }
 
-  const api = { inRange, summary, byChannel, byDay, byProduct, abcCurve, stockCoverage, deadStock, compare };
+  // Categorias do caixa que NÃO entram como despesa na DRE: compra de estoque vira CMV
+  // quando o produto é vendido, e a taxa do marketplace já é descontada em cada venda.
+  const DRE_EXCLUDED = ['Compra de estoque', 'Taxa de marketplace', 'Venda', 'Saldo inicial', 'Aporte'];
+
+  /** DRE gerencial do período [from, to): vendas válidas + despesas realizadas do caixa. */
+  function dre(sales, cashEntries, from, to) {
+    const s = summary(inRange(sales, from, to));
+    const a = from ? new Date(from).getTime() : -Infinity;
+    const b = to ? new Date(to).getTime() : Infinity;
+    const byCategory = new Map();
+    (Array.isArray(cashEntries) ? cashEntries : []).forEach((e) => {
+      if (!e || e.direction !== 'out' || e.status !== 'realizado') return;
+      if (DRE_EXCLUDED.includes(e.category)) return;
+      const t = new Date(`${String(e.entryDate).slice(0, 10)}T00:00:00`).getTime();
+      if (!(t >= a && t < b)) return;
+      const key = e.category || 'Outros';
+      byCategory.set(key, round2((byCategory.get(key) || 0) + (Number(e.amount) || 0)));
+    });
+    const expenses = [...byCategory.entries()].map(([category, amount]) => ({ category, amount }))
+      .sort((x, y) => y.amount - x.amount);
+    const totalExpenses = round2(expenses.reduce((sum, e) => sum + e.amount, 0));
+    const grossProfit = round2(s.revenue - s.fees - s.cost);
+    const result = round2(grossProfit - totalExpenses);
+    const pct = (v) => (s.revenue > 0 ? round2((v / s.revenue) * 100) : 0);
+    return {
+      revenue: s.revenue,
+      fees: s.fees,
+      cost: s.cost,
+      grossProfit,
+      grossMarginPct: pct(grossProfit),
+      expenses,
+      totalExpenses,
+      result,
+      resultPct: pct(result),
+      orders: s.orders
+    };
+  }
+
+  const api = { inRange, summary, byChannel, byDay, byProduct, abcCurve, stockCoverage, deadStock, compare, dre, DRE_EXCLUDED };
   if (typeof window !== 'undefined') {
     window.ERP = window.ERP || {};
     window.ERP.Analytics = api;

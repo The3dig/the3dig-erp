@@ -33,11 +33,16 @@ export async function loadOrderContext(connectedAtIso: string): Promise<OrderCon
 
 export type ApplyResult = 'created' | 'cancelled' | 'unchanged' | 'ignored';
 
-async function adjustItems(items: any[], sign: 1 | -1) {
+async function adjustItems(items: any[], sign: 1 | -1, ref: string) {
   const sb = adminClient();
   for (const item of items) {
     if (!item.productId || !item.sku) continue;
-    const { error } = await sb.rpc('adjust_stock', { p_sku: item.sku, p_delta: sign * item.qty });
+    const { error } = await sb.rpc('adjust_stock', {
+      p_sku: item.sku,
+      p_delta: sign * item.qty,
+      p_reason: sign < 0 ? 'mercadolivre' : 'cancelamento',
+      p_ref: ref
+    });
     if (error) await log(CHANNEL, 'stock', `Falha ao ajustar estoque de ${item.sku}`, { error: error.message });
   }
 }
@@ -56,7 +61,7 @@ export async function applyOrder(order: any, ctx: OrderContext): Promise<{ resul
       .select('items, stock_applied');
     const row = data && data[0];
     if (!row) return { result: 'unchanged', unknown: [] };
-    if (row.stock_applied) await adjustItems(row.items || [], 1);
+    if (row.stock_applied) await adjustItems(row.items || [], 1, saleId);
     return { result: 'cancelled', unknown: [] };
   }
 
@@ -77,7 +82,7 @@ export async function applyOrder(order: any, ctx: OrderContext): Promise<{ resul
   if (error) throw new Error(`Falha ao gravar venda ${saleId}: ${error.message}`);
   if (!data || !data.length) return { result: 'unchanged', unknown };
 
-  if (applyStock) await adjustItems(sale.items, -1);
+  if (applyStock) await adjustItems(sale.items, -1, saleId);
   if (unknown.length) {
     await log(CHANNEL, 'order', `Pedido ${order.id} com item sem SKU no ERP`, { unknown });
   }
