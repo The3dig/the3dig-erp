@@ -164,6 +164,11 @@
           <span class="live-dot"></span>
           <span id="todayLabel">Hoje</span>
         </div>
+        <button type="button" class="topbar-search" data-open-search aria-label="Busca rápida (Ctrl+K)">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <span>Buscar produto, cliente, pedido…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
         <div class="topbar-actions">
           <button type="button" class="btn btn-primary btn-sm" id="updateAppBtn" hidden>
             <svg class="icon"><use href="#i-refresh"/></svg>
@@ -207,6 +212,8 @@
               <p class="page-sub">Vendas e estoque reais. Canal só aparece conectado com a API oficial ativa.</p>
             </div>
           </div>
+
+          <section class="pending-strip" id="pendingStrip" aria-label="Pendências"></section>
 
           <div class="kpi-grid" id="kpiGrid"></div>
 
@@ -1019,6 +1026,7 @@
   <script src="assets/js/inventory.js?v=2.2.0"></script>
   <script src="assets/js/purchases.js?v=2.2.0"></script>
   <script src="assets/js/customers.js?v=2.2.0"></script>
+  <script src="assets/js/command.js?v=2.2.0"></script>
   <script src="assets/js/app.js?v=2.2.0"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {

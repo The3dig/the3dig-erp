@@ -1,0 +1,179 @@
+/* The3dig ERP — Pendências do dia (Painel) e busca rápida Ctrl+K (produtos, clientes, vendas, ações). */
+(function () {
+  'use strict';
+
+  const { Store, utils } = window.ERP;
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const esc = (v) => utils.escapeHtml(v);
+  const money = (v) => utils.formatMoney(v);
+
+  function go(view) {
+    const btn = document.querySelector(`.nav-item[data-nav="${view}"]`);
+    if (btn) btn.click();
+  }
+
+  /* ------------------------------ pendências ------------------------------ */
+
+  function pendingItems() {
+    const S = Store.state;
+    const today = utils.dateKey(new Date());
+    const toShip = S.sales.filter((s) => s.status !== 'cancelled' && ['novo', 'separado'].includes(s.fulfillment));
+    const payable = (S.cashEntries || []).filter((e) => e.direction === 'out' && e.status === 'previsto' && e.entryDate <= today);
+    const receivable = (S.cashEntries || []).filter((e) => e.direction === 'in' && e.status === 'previsto' && e.entryDate <= today);
+    const openPurchases = (S.purchases || []).filter((p) => p.status === 'enviado' || p.status === 'rascunho');
+    const A = window.ERP.Analytics;
+    const restock = A ? A.stockCoverage(S.products, S.sales, { windowDays: 30, leadTimeDays: 15, coverDays: 30 })
+      .filter((c) => c.suggestion > 0 && (c.risk === 'ruptura' || c.risk === 'critico')) : [];
+    return [
+      { key: 'ship', count: toShip.length, tone: 'blue', label: 'pedidos a enviar', sub: toShip.filter((s) => s.fulfillment === 'separado').length ? `${toShip.filter((s) => s.fulfillment === 'separado').length} já separados` : 'separe e despache', action: () => { go('sales'); window.ERP.Sales.showToShip && window.ERP.Sales.showToShip(); } },
+      { key: 'pay', count: payable.length, tone: 'red', label: 'contas a pagar vencidas ou hoje', sub: money(payable.reduce((s, e) => s + e.amount, 0)), action: () => go('cash') },
+      { key: 'receive', count: receivable.length, tone: 'amber', label: 'valores a receber atrasados', sub: money(receivable.reduce((s, e) => s + e.amount, 0)), action: () => go('cash') },
+      { key: 'restock', count: restock.length, tone: 'red', label: 'produtos para repor já', sub: 'acabam antes do fornecedor entregar', action: () => { go('purchases'); window.ERP.Purchases.showTab && window.ERP.Purchases.showTab('restock'); } },
+      { key: 'purchases', count: openPurchases.length, tone: 'gray', label: 'compras em aberto', sub: money(openPurchases.reduce((s, p) => s + p.total, 0)), action: () => { go('purchases'); window.ERP.Purchases.showTab && window.ERP.Purchases.showTab('orders'); } }
+    ];
+  }
+
+  function renderPending() {
+    const box = $('#pendingStrip');
+    if (!box || !Store.state) return;
+    const items = pendingItems().filter((i) => i.count > 0);
+    box.innerHTML = items.length ? `
+      <div class="pending-head"><h2>Pendências</h2><span class="muted small">o que precisa de você agora</span></div>
+      <div class="pending-grid">
+        ${items.map((i) => `
+          <button type="button" class="pending-item tone-${i.tone}" data-pending="${i.key}">
+            <strong>${i.count}</strong>
+            <span>${esc(i.label)}<em>${esc(i.sub)}</em></span>
+            <svg class="icon"><use href="#i-chevron"/></svg>
+          </button>`).join('')}
+      </div>` : `
+      <div class="pending-ok"><svg class="icon"><use href="#i-check"/></svg><span><strong>Tudo em dia.</strong> Nenhum pedido a enviar, conta vencida ou produto para repor.</span></div>`;
+  }
+
+  /* ------------------------------ busca rápida ------------------------------ */
+
+  let results = [];
+  let active = 0;
+
+  const ACTIONS = [
+    { label: 'Registrar venda', hint: 'Vendas', icon: 'i-bag', run: () => { go('sales'); window.ERP.Sales.open(); } },
+    { label: 'Novo produto', hint: 'Produtos', icon: 'i-box', run: () => { go('products'); const b = document.getElementById('newProductBtn') || document.querySelector('[data-new-product]'); if (b) b.click(); } },
+    { label: 'Novo pedido de compra', hint: 'Compras', icon: 'i-truck', run: () => { go('purchases'); window.ERP.Purchases.openPurchase(null); } },
+    { label: 'Importar XML da NF-e', hint: 'Compras', icon: 'i-file', run: () => { go('purchases'); document.getElementById('nfeFileInput').click(); } },
+    { label: 'Novo cliente', hint: 'Clientes', icon: 'i-users', run: () => { go('customers'); window.ERP.Customers.open(null); } },
+    { label: 'Novo lançamento no caixa', hint: 'Caixa', icon: 'i-chart', run: () => { go('cash'); const b = document.querySelector('[data-new-cash]'); if (b) b.click(); } },
+    { label: 'Pedidos a enviar', hint: 'Vendas', icon: 'i-truck', run: () => { go('sales'); window.ERP.Sales.showToShip && window.ERP.Sales.showToShip(); } },
+    { label: 'Sugestão de reposição', hint: 'Compras', icon: 'i-refresh', run: () => { go('purchases'); window.ERP.Purchases.showTab('restock'); } },
+    { label: 'DRE e relatórios', hint: 'Relatórios', icon: 'i-trend', run: () => go('reports') },
+    { label: 'Marketplaces e Mercado Livre', hint: 'Canais', icon: 'i-store', run: () => go('marketplaces') }
+  ];
+
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  function search(query) {
+    const q = norm(query).trim();
+    const out = [];
+    const match = (text) => !q || norm(text).includes(q);
+    ACTIONS.filter((a) => match(`${a.label} ${a.hint}`)).slice(0, q ? 5 : 10)
+      .forEach((a) => out.push({ group: 'Ações', ...a }));
+    if (q) {
+      Store.state.products.filter((p) => match(`${p.sku} ${p.name}`)).slice(0, 6).forEach((p) => out.push({
+        group: 'Produtos', icon: 'i-box', label: p.name, hint: `${p.sku} · estoque ${p.stock} · ${money(p.price)}`,
+        run: () => { go('products'); window.ERP.Inventory.open(p.id); }
+      }));
+      (Store.state.customers || []).filter((c) => match(`${c.name} ${c.phone} ${c.email}`)).slice(0, 4).forEach((c) => out.push({
+        group: 'Clientes', icon: 'i-users', label: c.name, hint: c.phone || c.email || '',
+        run: () => { go('customers'); window.ERP.Customers.open(c.id); }
+      }));
+      Store.state.sales.filter((s) => match(`${s.externalId || ''} ${s.customerName} ${s.items.map((i) => i.sku).join(' ')}`)).slice(0, 4).forEach((s) => out.push({
+        group: 'Vendas', icon: 'i-bag', label: `${s.channel} · ${money(s.total)}`, hint: `${utils.formatDateTime(s.at)}${s.customerName ? ` · ${s.customerName}` : ''}${s.externalId ? ` · pedido ${s.externalId}` : ''}`,
+        run: () => { go('sales'); window.ERP.Sales.search && window.ERP.Sales.search(s.externalId || s.customerName || s.items[0].sku); }
+      }));
+      (Store.state.purchases || []).filter((p) => match(`${p.number} ${p.supplierName}`)).slice(0, 3).forEach((p) => out.push({
+        group: 'Compras', icon: 'i-truck', label: `${p.number} · ${p.supplierName || 'sem fornecedor'}`, hint: `${Store.PURCHASE_STATUS[p.status]} · ${money(p.total)}`,
+        run: () => { go('purchases'); window.ERP.Purchases.openPurchase(p); }
+      }));
+    }
+    return out;
+  }
+
+  function renderResults() {
+    const list = $('#cmdResults');
+    if (!results.length) {
+      list.innerHTML = '<p class="cmd-empty">Nada encontrado.</p>';
+      return;
+    }
+    let lastGroup = '';
+    list.innerHTML = results.map((r, i) => {
+      const head = r.group !== lastGroup ? `<p class="cmd-group">${esc(r.group)}</p>` : '';
+      lastGroup = r.group;
+      return `${head}<button type="button" class="cmd-item ${i === active ? 'is-active' : ''}" data-cmd-index="${i}" role="option" aria-selected="${i === active}">
+        <svg class="icon"><use href="#${r.icon}"/></svg><span class="cmd-label">${esc(r.label)}</span><span class="cmd-hint">${esc(r.hint || '')}</span></button>`;
+    }).join('');
+    const el = list.querySelector('.cmd-item.is-active');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openPalette() {
+    if (!Store.state || document.body.classList.contains('auth-pending')) return;
+    const dialog = $('#cmdDialog');
+    $('#cmdInput').value = '';
+    results = search('');
+    active = 0;
+    renderResults();
+    if (!dialog.open) dialog.showModal();
+    setTimeout(() => $('#cmdInput').focus(), 20);
+  }
+
+  function runActive(index) {
+    const item = results[index == null ? active : index];
+    if (!item) return;
+    $('#cmdDialog').close();
+    setTimeout(() => item.run(), 30);
+  }
+
+  function bind() {
+    document.body.insertAdjacentHTML('beforeend', `
+      <dialog class="modal cmd-dialog" id="cmdDialog" aria-label="Busca rápida">
+        <div class="cmd-box">
+          <label class="cmd-search"><svg class="icon"><use href="#i-search"/></svg>
+            <input type="text" id="cmdInput" placeholder="Buscar produto, cliente, pedido ou ação…" autocomplete="off" spellcheck="false" aria-controls="cmdResults">
+            <kbd>Esc</kbd>
+          </label>
+          <div class="cmd-results" id="cmdResults" role="listbox"></div>
+          <p class="cmd-foot"><kbd>↑</kbd><kbd>↓</kbd> navegar · <kbd>Enter</kbd> abrir · <kbd>Ctrl</kbd>+<kbd>K</kbd> em qualquer tela</p>
+        </div>
+      </dialog>`);
+    const dialog = $('#cmdDialog');
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+    $('#cmdInput').addEventListener('input', (e) => { results = search(e.target.value); active = 0; renderResults(); });
+    $('#cmdInput').addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(results.length - 1, active + 1); renderResults(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); renderResults(); }
+      else if (e.key === 'Enter') { e.preventDefault(); runActive(); }
+    });
+    $('#cmdResults').addEventListener('click', (e) => {
+      const item = e.target.closest('[data-cmd-index]');
+      if (item) runActive(Number(item.dataset.cmdIndex));
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        openPalette();
+      }
+    });
+    document.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('[data-open-search]')) { openPalette(); return; }
+      const p = e.target.closest && e.target.closest('[data-pending]');
+      if (p) {
+        const item = pendingItems().find((i) => i.key === p.dataset.pending);
+        if (item) item.action();
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
+  else bind();
+
+  window.ERP.Command = { open: openPalette, renderPending, search };
+})();

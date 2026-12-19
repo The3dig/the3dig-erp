@@ -1,6 +1,12 @@
 # The3dig ERP
 
-ERP de vendas, estoque, caixa, marketplaces e precificação da The3dig.
+ERP de vendas, estoque, compras, clientes, caixa, marketplaces e precificação da The3dig.
+
+**Módulos:** Painel com pendências · Vendas (expedição, lista de separação) ·
+Produtos & Estoque (kardex) · Compras (pedido de compra, XML da NF-e, custo médio) ·
+Clientes · Marketplaces (Mercado Livre via API oficial) · Simulação de preço ·
+Caixa · Relatórios (DRE, lucro por canal, curva ABC, ruptura, estoque parado) ·
+busca rápida com Ctrl+K.
 Roda no navegador (PWA instalável), com o Supabase como banco central e
 Edge Functions para as integrações oficiais com marketplaces.
 
@@ -10,7 +16,8 @@ Edge Functions para as integrações oficiais com marketplaces.
 Navegador (GitHub Pages)            Supabase
 ├─ index.html + assets/js  ──login──▶ Auth (e-mail e senha)
 │   store.js        dados locais     Postgres + RLS (só membros de erp_members)
-│   supabase-sync   envia/recebe ──▶ products, sales, cash_entries, marketplaces
+│   supabase-sync   envia/recebe ──▶ products, sales, cash_entries, marketplaces,
+│                                     stock_movements, customers, suppliers, purchases
 │   integrations    pede ações   ──▶ Edge Functions ml-auth / ml-sync / ml-webhook
 │   auth.js         sessão                 └─▶ API oficial do Mercado Livre
 ```
@@ -43,7 +50,7 @@ todo push e pull request, e verifica os tipos das Edge Functions.
 
 ## Documentação
 
-- [docs/IMPLANTACAO.md](docs/IMPLANTACAO.md): passo a passo para colocar a v2.1 no ar.
+- [docs/IMPLANTACAO.md](docs/IMPLANTACAO.md): passo a passo para colocar a versão no ar (e roteiro de teste).
 - [docs/INTEGRACOES.md](docs/INTEGRACOES.md): conectar o Mercado Livre (app, segredos, deploy, webhook, agendamento).
 - [docs/CONCORRENTES.md](docs/CONCORRENTES.md): comparação com Bling, Tiny e Omie e roteiro de funcionalidades.
 - `supabase/schema.sql` + `supabase/migrations/`: estrutura do banco.

@@ -21,6 +21,7 @@ const APP_SHELL = [
   './assets/js/inventory.js',
   './assets/js/purchases.js',
   './assets/js/customers.js',
+  './assets/js/command.js',
   './assets/icons/the3dig-icon.svg',
   './assets/icons/markets/mercadolivre.png',
   './assets/icons/markets/shopee.png',

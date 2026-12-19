@@ -523,5 +523,15 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else bind();
 
-  window.ERP.Sales = { render, open: openDialog, exportCsv };
+  function showToShip() {
+    Object.assign(filters, { fulfillment: 'pendentes', status: 'paid', period: 'all', channel: '', query: '' });
+    render();
+  }
+
+  function search(text) {
+    Object.assign(filters, { query: String(text || ''), status: 'all', period: 'all', channel: '', fulfillment: '' });
+    render();
+  }
+
+  window.ERP.Sales = { render, open: openDialog, exportCsv, showToShip, search };
 })();

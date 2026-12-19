@@ -734,5 +734,11 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else bind();
 
-  window.ERP.Purchases = { render, importNfe, openPurchase };
+  function showTab(tab) {
+    ui.tab = tab;
+    if (tab === 'orders') ui.status = 'open';
+    render();
+  }
+
+  window.ERP.Purchases = { render, importNfe, openPurchase, showTab };
 })();

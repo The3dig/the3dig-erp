@@ -880,6 +880,7 @@
     if (window.ERP.Reports) window.ERP.Reports.render();
     if (window.ERP.Purchases) window.ERP.Purchases.render();
     if (window.ERP.Customers) window.ERP.Customers.render();
+    if (window.ERP.Command) window.ERP.Command.renderPending();
   }
 
   function renderChrome() {
