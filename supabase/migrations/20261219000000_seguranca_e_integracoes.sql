@@ -48,6 +48,7 @@ alter table public.sales add column if not exists status text not null default '
 alter table public.sales add column if not exists external_id text;
 alter table public.sales add column if not exists updated_at timestamptz not null default now();
 alter table public.sales add column if not exists stock_applied boolean not null default false;
+alter table public.sales add column if not exists note text;
 
 alter table public.marketplaces add column if not exists api_connected boolean not null default false;
 alter table public.marketplaces add column if not exists external_user_id text;

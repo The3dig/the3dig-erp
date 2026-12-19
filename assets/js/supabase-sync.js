@@ -208,6 +208,7 @@
       margin_pct: sale.marginPct == null ? null : Number(sale.marginPct),
       status: sale.status === 'cancelled' ? 'cancelled' : 'paid',
       external_id: sale.externalId || null,
+      note: sale.note || null,
       demo: sale.demo === true
     };
   }
@@ -224,6 +225,7 @@
       marginPct: row.margin_pct == null ? null : Number(row.margin_pct),
       status: row.status,
       externalId: row.external_id,
+      note: row.note || '',
       demo: row.demo === true
     };
   }

@@ -414,7 +414,12 @@
       };
     }).filter(Boolean);
     if (!items.length) return null;
-    const total = utils.round2(items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0));
+    // Total informado vale quando difere só por arredondamento de centavos (ex.: desconto rateado).
+    const computedTotal = utils.round2(items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0));
+    const givenTotal = Number(raw.total);
+    const total = Number.isFinite(givenTotal) && Math.abs(givenTotal - computedTotal) <= 0.01 * items.length + 1e-9
+      ? utils.round2(givenTotal)
+      : computedTotal;
     const profitNumber = Number(raw.profit);
     const profit = Number.isFinite(profitNumber)
       ? utils.round2(profitNumber)
@@ -432,6 +437,7 @@
       marginPct: profit != null && total > 0 ? utils.round2((profit / total) * 100) : null,
       status: raw.status === 'cancelled' ? 'cancelled' : 'paid',
       externalId: raw.externalId ? String(raw.externalId).slice(0, 80) : null,
+      note: raw.note ? String(raw.note).trim().slice(0, 200) : '',
       demo: raw.demo === true
     };
   }
@@ -1499,6 +1505,114 @@
     setSheetSyncUrl(url) {
       state.settings.sheetSyncUrl = typeof url === 'string' ? url.trim().slice(0, 1000) : '';
       persist();
+    },
+
+    /**
+     * Registra uma venda real (balcão, WhatsApp, Instagram, marketplace sem API...).
+     * input: { channelId, channelName, items: [{ productId, qty, unitPrice }], discount, at, note, allowNegative }
+     * Baixa o estoque e calcula custo, taxas do canal e lucro por item.
+     */
+    registerSale(input) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const data = input && typeof input === 'object' ? input : {};
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      if (!rawItems.length) return { ok: false, error: 'Adicione pelo menos um produto.' };
+
+      const channelId = String(data.channelId || '').slice(0, 40) || null;
+      const known = SALES_CHANNELS.find((c) => c.id === channelId);
+      const channelName = String(data.channelName || (known ? known.name : 'Loja física')).trim().slice(0, 40) || 'Loja física';
+      const isMarket = MARKETPLACES.some((m) => m.id === channelId);
+
+      const lines = [];
+      const shortages = [];
+      for (const raw of rawItems) {
+        const product = state.products.find((p) => p.id === raw.productId);
+        const qty = Math.floor(Number(raw.qty));
+        const unitPrice = utils.round2(Number(raw.unitPrice));
+        if (!product) return { ok: false, error: 'Produto não encontrado no catálogo.' };
+        if (!Number.isInteger(qty) || qty <= 0) return { ok: false, error: `Quantidade inválida para ${product.name}.` };
+        if (!Number.isFinite(unitPrice) || unitPrice < 0) return { ok: false, error: `Preço inválido para ${product.name}.` };
+        const already = lines.filter((l) => l.product.id === product.id).reduce((s, l) => s + l.qty, 0);
+        if (product.stock < already + qty) shortages.push(`${product.sku} (tem ${product.stock}, pediu ${already + qty})`);
+        lines.push({ product, qty, unitPrice });
+      }
+      if (shortages.length && data.allowNegative !== true) {
+        return { ok: false, needsConfirm: true, error: `Estoque insuficiente: ${shortages.join(', ')}.` };
+      }
+
+      const gross = utils.round2(lines.reduce((s, l) => s + l.qty * l.unitPrice, 0));
+      const discount = Math.min(gross, Math.max(0, utils.round2(Number(data.discount) || 0)));
+      const factor = gross > 0 ? (gross - discount) / gross : 1;
+
+      const items = lines.map((l) => {
+        const unit = utils.round2(l.unitPrice * factor);
+        const cost = utils.round2(totalCostOf(l.product) * l.qty);
+        let fees = 0;
+        if (isMarket) {
+          const m = priceMargin(unit, totalCostOf(l.product), channelId);
+          fees = utils.round2(m.totalFees * l.qty);
+        }
+        return {
+          productId: l.product.id,
+          sku: l.product.sku,
+          name: l.product.name,
+          qty: l.qty,
+          unitPrice: unit,
+          cost,
+          fees,
+          profit: utils.round2(unit * l.qty - cost - fees)
+        };
+      });
+
+      const now = new Date().toISOString();
+      lines.forEach((l) => {
+        l.product.stock = Math.max(0, l.product.stock - l.qty);
+        l.product.updatedAt = now;
+      });
+
+      const total = utils.round2(gross - discount);
+      // Diferença de arredondamento do rateio vai para o lucro do último item.
+      const drift = utils.round2(total - items.reduce((s, i) => s + i.unitPrice * i.qty, 0));
+      if (drift) items[items.length - 1].profit = utils.round2(items[items.length - 1].profit + drift);
+      const profit = utils.round2(items.reduce((s, i) => s + i.profit, 0));
+      const sale = normalizeSale({
+        id: utils.uid('s'),
+        at: validIso(data.at) || now,
+        channel: channelName,
+        channelId: isMarket ? channelId : null,
+        items,
+        total,
+        profit,
+        status: 'paid',
+        note: data.note
+      });
+      state.sales.unshift(sale);
+      state.sales.sort((a, b) => new Date(b.at) - new Date(a.at));
+      persist();
+      return { ok: true, sale, lowStock: lowStock(), shortages };
+    },
+
+    /** Cancela uma venda lançada no ERP e devolve os itens ao estoque. */
+    cancelSale(id) {
+      if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const sale = state.sales.find((s) => s.id === id);
+      if (!sale) return { ok: false, error: 'Venda não encontrada.' };
+      if (sale.status === 'cancelled') return { ok: false, error: 'Esta venda já está cancelada.' };
+      if (String(sale.id).startsWith('ml_')) {
+        return { ok: false, error: 'Vendas do Mercado Livre são canceladas automaticamente quando o pedido é cancelado lá.' };
+      }
+      const now = new Date().toISOString();
+      sale.items.forEach((item) => {
+        const product = state.products.find((p) => p.id === item.productId)
+          || state.products.find((p) => p.sku.toUpperCase() === String(item.sku || '').toUpperCase());
+        if (product) {
+          product.stock += item.qty;
+          product.updatedAt = now;
+        }
+      });
+      sale.status = 'cancelled';
+      persist();
+      return { ok: true, sale };
     },
 
     // Substitui o catálogo pelo que veio do banco, preservando id, custo extra e datas.

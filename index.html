@@ -101,6 +101,10 @@
           <svg class="icon"><use href="#i-grid"/></svg>
           <span>Painel</span>
         </button>
+        <button type="button" class="nav-item" data-nav="sales">
+          <svg class="icon"><use href="#i-bag"/></svg>
+          <span>Vendas</span>
+        </button>
         <button type="button" class="nav-item" data-nav="products">
           <svg class="icon"><use href="#i-box"/></svg>
           <span>Produtos <span class="nav-extra">&amp; Estoque</span></span>
@@ -117,6 +121,10 @@
         <button type="button" class="nav-item" data-nav="cash">
           <svg class="icon"><use href="#i-chart"/></svg>
           <span>Caixa</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="reports">
+          <svg class="icon"><use href="#i-trend"/></svg>
+          <span>Relatórios</span>
         </button>
       </nav>
 
@@ -353,6 +361,42 @@
               <p>Nenhum canal está conectado agora. Ter chaves salvas não significa estar conectado: o status só fica verde quando a API oficial do marketplace é autenticada e responde. Até lá, o painel mostra vendas e pedidos como zero, sem números simulados.</p>
             </div>
           </div>
+        </section>
+
+        <!-- ================= VENDAS ================= -->
+        <section class="view" data-view="sales">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Operação</p>
+              <h1>Vendas</h1>
+              <p class="page-sub">Todas as vendas: balcão, WhatsApp, redes sociais e marketplaces.</p>
+            </div>
+            <div class="head-actions">
+              <button type="button" class="btn btn-ghost" data-sales-export>
+                <svg class="icon"><use href="#i-download"/></svg>
+                Exportar CSV
+              </button>
+              <button type="button" class="btn btn-primary" data-new-sale>
+                <svg class="icon"><use href="#i-plus"/></svg>
+                Registrar venda
+              </button>
+            </div>
+          </div>
+          <section class="card sales-card">
+            <div class="sales-body" id="salesBody"></div>
+          </section>
+        </section>
+
+        <!-- ================= RELATÓRIOS ================= -->
+        <section class="view" data-view="reports">
+          <div class="page-head">
+            <div>
+              <p class="kicker">Gestão</p>
+              <h1>Relatórios</h1>
+              <p class="page-sub">Lucro por canal, curva ABC, previsão de ruptura e estoque parado.</p>
+            </div>
+          </div>
+          <div id="reportsBody"></div>
         </section>
 
         <!-- ================= CAIXA ================= -->
@@ -904,6 +948,9 @@
   <script src="assets/js/auth.js?v=2.1.0"></script>
   <script src="assets/js/supabase-sync.js?v=2.1.0"></script>
   <script src="assets/js/integrations.js?v=2.1.0"></script>
+  <script src="assets/js/analytics.js?v=2.1.0"></script>
+  <script src="assets/js/sales.js?v=2.1.0"></script>
+  <script src="assets/js/reports.js?v=2.1.0"></script>
   <script src="assets/js/app.js?v=2.1.0"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {

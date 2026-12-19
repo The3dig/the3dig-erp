@@ -45,4 +45,5 @@ todo push e pull request, e verifica os tipos das Edge Functions.
 
 - [docs/IMPLANTACAO.md](docs/IMPLANTACAO.md): passo a passo para colocar a v2.1 no ar.
 - [docs/INTEGRACOES.md](docs/INTEGRACOES.md): conectar o Mercado Livre (app, segredos, deploy, webhook, agendamento).
+- [docs/CONCORRENTES.md](docs/CONCORRENTES.md): comparação com Bling, Tiny e Omie e roteiro de funcionalidades.
 - `supabase/schema.sql` + `supabase/migrations/`: estrutura do banco.

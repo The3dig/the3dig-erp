@@ -6,13 +6,15 @@
 
   const { Store, MARKETPLACES, SALES_CHANNELS, utils, Toast, Sound, Importer } = window.ERP;
 
-  const VIEWS = ['dashboard', 'products', 'marketplaces', 'simulation', 'cash'];
+  const VIEWS = ['dashboard', 'sales', 'products', 'marketplaces', 'simulation', 'cash', 'reports'];
   const HASH_BY_VIEW = {
     dashboard: '#painel',
     products: '#produtos',
     marketplaces: '#marketplaces',
     simulation: '#simulacao',
-    cash: '#caixa'
+    cash: '#caixa',
+    sales: '#vendas',
+    reports: '#relatorios'
   };
   const VIEW_BY_HASH = {
     painel: 'dashboard',
@@ -25,7 +27,10 @@
     simulador: 'simulation',
     simulation: 'simulation',
     caixa: 'cash',
-    cash: 'cash'
+    cash: 'cash',
+    vendas: 'sales',
+    pedidos: 'sales',
+    relatorios: 'reports'
   };
 
   const $ = (selector, root) => (root || document).querySelector(selector);
@@ -860,6 +865,8 @@
     renderProducts();
     renderMarketplaces();
     renderSimChannels();
+    if (window.ERP.Sales) window.ERP.Sales.render();
+    if (window.ERP.Reports) window.ERP.Reports.render();
   }
 
   function renderChrome() {
@@ -3162,7 +3169,7 @@
     recalcSim();
   }
 
-  window.ERP.App = { renderAll: () => renderAll() };
+  window.ERP.App = { renderAll: () => renderAll(), queueAutoSync: () => queueAutoSync() };
 
   init();
 })();
