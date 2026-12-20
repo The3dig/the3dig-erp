@@ -6,6 +6,9 @@
 
   const cfg = window.ERP_CONFIG || {};
   const LEGACY_KEYS = ['the3dig.auth.hash', 'the3dig.auth.session'];
+  // Lido no carregamento: o roteador e o próprio Supabase limpam o # depois.
+  const BOOT_HASH = String(window.location.hash || '');
+  const NEEDS_PASSWORD = /type=(recovery|invite)/.test(BOOT_HASH);
 
   let client = null;
   let session = null;
@@ -252,7 +255,7 @@
       if (event === 'SIGNED_OUT') updateIdentity();
     });
 
-    const isRecovery = /type=recovery/.test(window.location.hash);
+    const isRecovery = NEEDS_PASSWORD;
     const { data } = await sb.auth.getSession();
     session = data.session;
     if (isRecovery) {

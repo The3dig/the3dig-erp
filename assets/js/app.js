@@ -428,7 +428,9 @@
     });
 
     const hash = HASH_BY_VIEW[next];
-    if (location.hash !== hash) {
+    // Não apagar tokens de convite/recuperação antes do Supabase lê-los.
+    const authHash = /access_token=|refresh_token=|error_description=|type=(recovery|invite|signup|magiclink)/.test(location.hash);
+    if (location.hash !== hash && !authHash) {
       if (opts.replaceHash) {
         history.replaceState(null, '', hash);
       } else {
