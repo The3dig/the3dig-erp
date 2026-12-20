@@ -1,16 +1,27 @@
-const CACHE_NAME = 'the3dig-erp-v2.0.36';
+const CACHE_NAME = 'the3dig-erp-v2.2.0';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
   './assets/css/style.css',
+  './assets/vendor/supabase-2.120.1.min.js',
+  './assets/fonts/inter-latin-wght.woff2',
+  './assets/js/config.js',
   './assets/js/store.js',
   './assets/js/importer.js',
   './assets/js/ui.js',
   './assets/js/auth.js',
   './assets/js/app.js',
   './assets/js/supabase-sync.js',
-  './assets/js/catalog-mercadolivre.js',
+  './assets/js/integrations.js',
+  './assets/js/analytics.js',
+  './assets/js/sales.js',
+  './assets/js/reports.js',
+  './assets/js/nfe.js',
+  './assets/js/inventory.js',
+  './assets/js/purchases.js',
+  './assets/js/customers.js',
+  './assets/js/command.js',
   './assets/icons/the3dig-icon.svg',
   './assets/icons/markets/mercadolivre.png',
   './assets/icons/markets/shopee.png',
@@ -48,6 +59,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  // Supabase (dados, login, funções) nunca passa pelo cache.
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
@@ -64,6 +76,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request))
+      .catch(() => caches.match(request, { ignoreSearch: true }))
   );
 });

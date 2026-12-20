@@ -1,0 +1,14 @@
+{
+  "name": "the3dig-erp",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "description": "ERP de vendas, estoque e marketplaces da The3dig",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "version:bump": "node scripts/bump-version.mjs",
+    "serve": "python3 -m http.server 8765 --bind 127.0.0.1"
+  },
+  "engines": { "node": ">=20" }
+}

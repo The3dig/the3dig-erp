@@ -1,187 +1,285 @@
-/* The3dig ERP — controle de acesso por senha (client-side) */
+/* The3dig ERP — login com Supabase Auth.
+ * Quem protege os dados é o banco (RLS + public.erp_members); esta tela só
+ * obtém a sessão do usuário e entrega o token para a sincronização. */
 (function () {
   'use strict';
 
-  const HASH_KEY = 'the3dig.auth.hash';
-  const SESSION_KEY = 'the3dig.auth.session';
-  const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-  // Senha padrão inicial: "the3dig" (troque em Configurações → Segurança).
-  const DEFAULT_HASH = 'sha256:36e64e55ddf642e2fbd4ef880f1c86723c7de2ae1e64fb21c6797339e8368ad4';
+  const cfg = window.ERP_CONFIG || {};
+  const LEGACY_KEYS = ['the3dig.auth.hash', 'the3dig.auth.session'];
 
-  function readLocal(key) {
-    try { return window.localStorage.getItem(key); } catch (error) { return null; }
+  let client = null;
+  let session = null;
+  let readyResolve;
+  const ready = new Promise((resolve) => { readyResolve = resolve; });
+
+  function toast(kind, title, text) {
+    if (window.ERP && window.ERP.Toast && typeof window.ERP.Toast[kind] === 'function') {
+      window.ERP.Toast[kind](title, text);
+    }
   }
 
-  function writeLocal(key, value) {
+  function getClient() {
+    if (client) return client;
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') return null;
+    if (!cfg.supabaseUrl || !cfg.supabasePublishableKey) return null;
+    client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        storageKey: 'the3dig.auth.supabase'
+      }
+    });
+    return client;
+  }
+
+  function translateError(error) {
+    const msg = String((error && error.message) || error || '');
+    if (/invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos.';
+    if (/email not confirmed/i.test(msg)) return 'Confirme seu e-mail antes de entrar.';
+    if (/failed to fetch|network/i.test(msg)) return 'Sem conexão com o servidor. Verifique a internet.';
+    if (/rate limit|too many/i.test(msg)) return 'Muitas tentativas. Aguarde alguns minutos.';
+    if (/password should be at least/i.test(msg)) return 'A nova senha precisa ter pelo menos 8 caracteres.';
+    return msg || 'Não foi possível concluir. Tente novamente.';
+  }
+
+  async function isMember() {
+    const sb = getClient();
+    if (!sb || !session) return false;
     try {
-      if (value == null) window.localStorage.removeItem(key);
-      else window.localStorage.setItem(key, value);
-    } catch (error) { /* armazenamento indisponível */ }
-  }
-
-  function sha256Hex(value) {
-    if (!(window.crypto && window.crypto.subtle && window.TextEncoder)) {
-      return Promise.resolve(null);
+      const { data, error } = await sb.rpc('is_erp_member');
+      if (error) throw error;
+      return data === true;
+    } catch (error) {
+      // Offline: confia na sessão salva; o banco recusa de qualquer jeito se não for membro.
+      return /failed to fetch|network/i.test(String(error && error.message)) ? true : false;
     }
-    return window.crypto.subtle
-      .digest('SHA-256', new TextEncoder().encode(value))
-      .then((buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join(''))
-      .catch(() => null);
   }
 
-  function fallbackHex(value) {
-    let h1 = 0xdeadbeef;
-    let h2 = 0x41c6ce57;
-    for (let i = 0; i < value.length; i += 1) {
-      const ch = value.charCodeAt(i);
-      h1 = Math.imul(h1 ^ ch, 2654435761);
-      h2 = Math.imul(h2 ^ ch, 1597334677);
+  function el(id) { return document.getElementById(id); }
+
+  function setGateMode(mode) {
+    const gate = el('authGate');
+    if (!gate) return;
+    gate.dataset.mode = mode;
+    const login = el('authLoginFields');
+    const recover = el('authRecoverFields');
+    const submit = el('authSubmitLabel');
+    const sub = el('authSub');
+    if (login) login.hidden = mode !== 'login';
+    if (recover) recover.hidden = mode !== 'recovery';
+    if (submit) submit.textContent = mode === 'recovery' ? 'Salvar nova senha' : 'Entrar';
+    if (sub) {
+      sub.textContent = mode === 'recovery'
+        ? 'Defina sua nova senha de acesso.'
+        : 'Acesso restrito à operação.';
     }
-    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-    return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   }
 
-  function computeHash(value, scheme) {
-    if (scheme === 'fnv') return Promise.resolve('fnv:' + fallbackHex(value));
-    return sha256Hex(value).then((hex) => (
-      hex ? 'sha256:' + hex : 'fnv:' + fallbackHex(value)
-    ));
+  function showError(message) {
+    const box = el('authError');
+    if (!box) return;
+    box.textContent = message || '';
+    box.hidden = !message;
   }
 
-  function storedHash() {
-    return readLocal(HASH_KEY) || DEFAULT_HASH;
+  function openGate(mode) {
+    const gate = el('authGate');
+    if (!gate) return;
+    setGateMode(mode || 'login');
+    gate.hidden = false;
+    document.body.classList.add('auth-pending');
+    const focus = mode === 'recovery' ? el('authNewPassword') : el('authEmail');
+    if (focus) window.setTimeout(() => focus.focus(), 30);
   }
 
-  function hasSession() {
-    const raw = readLocal(SESSION_KEY);
-    if (!raw) return false;
-    const until = Number(raw);
-    if (!Number.isFinite(until) || until < Date.now()) {
-      writeLocal(SESSION_KEY, null);
-      return false;
-    }
-    writeLocal(SESSION_KEY, String(Date.now() + SESSION_MS));
-    return true;
+  function closeGate() {
+    const gate = el('authGate');
+    if (gate) gate.hidden = true;
+    document.body.classList.remove('auth-pending');
+    showError('');
   }
 
-  function startSession() {
-    writeLocal(SESSION_KEY, String(Date.now() + SESSION_MS));
-  }
-
-  function verify(password) {
-    const wanted = storedHash();
-    const scheme = wanted.indexOf('fnv:') === 0 ? 'fnv' : 'sha256';
-    return computeHash(String(password == null ? '' : password), scheme).then((got) => got === wanted);
-  }
-
-  function login(password) {
-    return verify(password).then((ok) => {
-      if (ok) startSession();
-      return ok;
+  function updateIdentity() {
+    const email = session && session.user ? session.user.email : '';
+    document.querySelectorAll('[data-auth-email]').forEach((node) => {
+      node.textContent = email || '—';
     });
   }
 
-  function logout() {
-    writeLocal(SESSION_KEY, null);
+  async function finishLogin() {
+    if (!(await isMember())) {
+      showError('Este usuário não está liberado no ERP. Peça ao administrador para cadastrá-lo.');
+      await getClient().auth.signOut();
+      session = null;
+      openGate('login');
+      return;
+    }
+    LEGACY_KEYS.forEach((key) => { try { window.localStorage.removeItem(key); } catch (e) { /* ignore */ } });
+    closeGate();
+    updateIdentity();
+    readyResolve(session);
+    document.dispatchEvent(new CustomEvent('erp:auth-ready', { detail: { session } }));
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    showError('');
+    const sb = getClient();
+    if (!sb) {
+      showError('Não foi possível carregar o módulo de login. Recarregue a página.');
+      return;
+    }
+    const button = event.submitter || el('authForm').querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      if (el('authGate').dataset.mode === 'recovery') {
+        const next = el('authNewPassword').value;
+        if (String(next).length < 8) throw new Error('Password should be at least 8 characters');
+        const { error } = await sb.auth.updateUser({ password: next });
+        if (error) throw error;
+        el('authNewPassword').value = '';
+        toast('success', 'Senha atualizada', 'Use a nova senha nos próximos acessos.');
+        await finishLogin();
+        return;
+      }
+      const email = el('authEmail').value.trim();
+      const password = el('authPassword').value;
+      if (!email || !password) {
+        showError('Informe e-mail e senha.');
+        return;
+      }
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      session = data.session;
+      el('authPassword').value = '';
+      await finishLogin();
+      toast('success', 'Acesso liberado', 'Bem-vindo ao The3dig ERP.');
+    } catch (error) {
+      showError(translateError(error));
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function handleForgot() {
+    showError('');
+    const sb = getClient();
+    const email = el('authEmail') ? el('authEmail').value.trim() : '';
+    if (!email) {
+      showError('Digite seu e-mail acima e clique de novo em "Esqueci minha senha".');
+      return;
+    }
+    const redirectTo = window.location.origin + window.location.pathname;
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error) {
+      showError(translateError(error));
+      return;
+    }
+    showError('');
+    toast('info', 'E-mail enviado', 'Abra o link recebido para criar uma nova senha.');
+  }
+
+  async function logout() {
+    const sb = getClient();
+    try {
+      if (window.ERP && window.ERP.SupabaseSync && window.ERP.SupabaseSync.flushBeforeLogout) {
+        await window.ERP.SupabaseSync.flushBeforeLogout();
+      }
+    } catch (error) { /* segue com a saída */ }
+    if (sb) await sb.auth.signOut();
     window.location.reload();
   }
 
-  function changePassword(current, next) {
-    if (String(next || '').length < 4) {
-      return Promise.resolve({ ok: false, error: 'A nova senha precisa ter pelo menos 4 caracteres.' });
+  async function changePassword(current, next) {
+    const sb = getClient();
+    if (!sb || !session) return { ok: false, error: 'Faça login primeiro.' };
+    if (String(next || '').length < 8) {
+      return { ok: false, error: 'A nova senha precisa ter pelo menos 8 caracteres.' };
     }
-    return verify(current).then((ok) => {
-      if (!ok) return { ok: false, error: 'Senha atual incorreta.' };
-      return computeHash(String(next), 'sha256').then((hash) => {
-        writeLocal(HASH_KEY, hash);
-        startSession();
-        return { ok: true };
-      });
-    });
+    const check = await sb.auth.signInWithPassword({ email: session.user.email, password: String(current || '') });
+    if (check.error) return { ok: false, error: 'Senha atual incorreta.' };
+    const { error } = await sb.auth.updateUser({ password: String(next) });
+    if (error) return { ok: false, error: translateError(error) };
+    return { ok: true };
   }
 
-  function bindGate() {
-    const gate = document.getElementById('authGate');
-    const form = document.getElementById('authForm');
-    const input = document.getElementById('authPassword');
-    const errorBox = document.getElementById('authError');
-    const logoutBtn = document.getElementById('logoutBtn');
-    const changeBtn = document.getElementById('changePasswordBtn');
+  async function getAccessToken() {
+    const sb = getClient();
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    session = data.session || session;
+    return session ? session.access_token : null;
+  }
 
+  function bindSettings() {
+    const logoutBtn = el('logoutBtn');
     if (logoutBtn) logoutBtn.addEventListener('click', logout);
-
+    const changeBtn = el('changePasswordBtn');
     if (changeBtn) {
-      changeBtn.addEventListener('click', () => {
-        const current = document.getElementById('currentPassword');
-        const next = document.getElementById('newPassword');
-        changePassword(current ? current.value : '', next ? next.value : '').then((result) => {
-          if (!result.ok) {
-            if (window.ERP && window.ERP.Toast) window.ERP.Toast.warning('Senha não alterada', result.error);
-            return;
-          }
-          if (current) current.value = '';
-          if (next) next.value = '';
-          if (window.ERP && window.ERP.Toast) window.ERP.Toast.success('Senha alterada', 'Use a nova senha no próximo acesso.');
-        });
+      changeBtn.addEventListener('click', async () => {
+        const current = el('currentPassword');
+        const next = el('newPassword');
+        const result = await changePassword(current ? current.value : '', next ? next.value : '');
+        if (!result.ok) {
+          toast('warning', 'Senha não alterada', result.error);
+          return;
+        }
+        if (current) current.value = '';
+        if (next) next.value = '';
+        toast('success', 'Senha alterada', 'Use a nova senha no próximo acesso.');
       });
     }
+  }
 
-    if (!gate || !form || !input) return;
+  async function start() {
+    bindSettings();
+    const form = el('authForm');
+    if (form) form.addEventListener('submit', handleSubmit);
+    const forgot = el('authForgotBtn');
+    if (forgot) forgot.addEventListener('click', handleForgot);
 
-    if (hasSession()) {
-      document.body.classList.remove('auth-pending');
-      gate.hidden = true;
+    const sb = getClient();
+    if (!sb) {
+      openGate('login');
+      showError('Não foi possível carregar o módulo de login. Verifique a conexão e recarregue.');
       return;
     }
 
-    gate.hidden = false;
-    document.body.classList.add('auth-pending');
-
-    const showError = (message) => {
-      if (!errorBox) return;
-      errorBox.textContent = message;
-      errorBox.hidden = !message;
-    };
-
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      showError('');
-      const value = input.value;
-      if (!value) {
-        showError('Digite a senha de acesso.');
-        input.focus();
-        return;
-      }
-      login(value).then((ok) => {
-        if (!ok) {
-          showError('Senha incorreta. Tente novamente.');
-          input.value = '';
-          input.focus();
-          return;
-        }
-        document.body.classList.remove('auth-pending');
-        gate.hidden = true;
-        input.value = '';
-        if (window.ERP && window.ERP.Toast) window.ERP.Toast.success('Acesso liberado', 'Bem-vindo ao The3dig ERP.');
-      });
+    sb.auth.onAuthStateChange((event, next) => {
+      session = next || null;
+      if (event === 'PASSWORD_RECOVERY') openGate('recovery');
+      if (event === 'SIGNED_OUT') updateIdentity();
     });
 
-    input.focus();
+    const isRecovery = /type=recovery/.test(window.location.hash);
+    const { data } = await sb.auth.getSession();
+    session = data.session;
+    if (isRecovery) {
+      openGate('recovery');
+      return;
+    }
+    if (session) {
+      await finishLogin();
+    } else {
+      openGate('login');
+    }
   }
 
   window.ERP = window.ERP || {};
   window.ERP.Auth = {
-    login,
+    ready,
+    get client() { return getClient(); },
+    getAccessToken,
+    get user() { return session ? session.user : null; },
+    isAuthenticated: () => Boolean(session),
     logout,
-    verify,
-    changePassword,
-    isAuthenticated: hasSession
+    changePassword
   };
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bindGate);
+    document.addEventListener('DOMContentLoaded', start);
   } else {
-    bindGate();
+    start();
   }
 })();

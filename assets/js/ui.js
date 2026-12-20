@@ -162,6 +162,39 @@
     }
   };
 
+  /* Impressão: documento limpo num iframe oculto (lista de separação, pedido de compra…). */
+  const Print = {
+    document(title, bodyHtml) {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+      document.body.appendChild(frame);
+      const doc = frame.contentDocument;
+      const safeTitle = String(title).replace(/[<>&]/g, '');
+      doc.open();
+      doc.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>${safeTitle}</title>
+        <style>
+          *{box-sizing:border-box} body{font:12px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;margin:24px}
+          h1{font-size:18px;margin:0 0 2px} .sub{color:#555;margin:0 0 16px}
+          table{width:100%;border-collapse:collapse;margin-top:8px} th,td{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}
+          th{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#555;border-bottom:2px solid #111}
+          .num{text-align:right;font-variant-numeric:tabular-nums} .box{width:16px;height:16px;border:1.5px solid #111;border-radius:3px;display:inline-block}
+          .muted{color:#666} .tot td{font-weight:700;border-top:2px solid #111} .sign{margin-top:40px;display:flex;gap:40px}
+          .sign div{flex:1;border-top:1px solid #111;padding-top:4px;color:#555}
+          @page{margin:14mm}
+        </style></head><body>${bodyHtml}</body></html>`);
+      doc.close();
+      const run = () => {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+        setTimeout(() => frame.remove(), 1500);
+      };
+      if (doc.readyState === 'complete') setTimeout(run, 50);
+      else frame.onload = run;
+    }
+  };
+
   window.ERP.Toast = Toast;
   window.ERP.Sound = Sound;
+  window.ERP.Print = Print;
 })();
