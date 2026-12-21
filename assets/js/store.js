@@ -345,6 +345,43 @@
     };
   }
 
+  const MEDIA_STATUS = { falta: 'Falta produzir', produzindo: 'Em produção', pronto: 'Pronta' };
+
+  /** Controle da mídia do produto (fotos, vídeo, pasta no Google Drive). */
+  function normalizeMedia(raw) {
+    const m = raw && typeof raw === 'object' ? raw : {};
+    const photos = Number(m.photos);
+    const url = typeof m.driveUrl === 'string' ? m.driveUrl.trim().slice(0, 500) : '';
+    return {
+      status: MEDIA_STATUS[m.status] ? m.status : 'falta',
+      photos: Number.isInteger(photos) && photos > 0 ? Math.min(photos, 99) : 0,
+      video: m.video === true,
+      coverWhite: m.coverWhite === true,
+      lifestyle: m.lifestyle === true,
+      infographic: m.infographic === true,
+      driveUrl: /^https:\/\//i.test(url) ? url : '',
+      note: typeof m.note === 'string' ? m.note.trim().slice(0, 300) : ''
+    };
+  }
+
+  /** O que falta na mídia para um anúncio completo de marketplace. */
+  function mediaGaps(product) {
+    const m = normalizeMedia(product && product.media);
+    const gaps = [];
+    if (m.photos < 5) gaps.push(m.photos ? `só ${m.photos} foto(s), ideal 5+` : 'sem fotos');
+    if (!m.coverWhite) gaps.push('capa em fundo branco');
+    if (!m.video) gaps.push('vídeo');
+    if (!m.lifestyle) gaps.push('foto em uso');
+    if (!m.infographic) gaps.push('medidas/infográfico');
+    if (!m.driveUrl) gaps.push('link da pasta no Drive');
+    return gaps;
+  }
+
+  function mediaFolderName(product) {
+    const clean = (t) => String(t || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
+    return `${clean(product.sku)} - ${clean(product.name)}`.slice(0, 120);
+  }
+
   function normalizeProduct(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const sku = String(raw.sku == null ? '' : raw.sku).trim().slice(0, 40);
@@ -384,6 +421,7 @@
       competitionUrl,
       channel,
       channelPrices: normalizeChannelPrices(raw.channelPrices),
+      media: normalizeMedia(raw.media),
       demo: raw.demo === true,
       createdAt: validIso(raw.createdAt) || new Date().toISOString(),
       updatedAt: validIso(raw.updatedAt) || new Date().toISOString()
@@ -1074,6 +1112,7 @@
           channelPrices: data.channelPrices !== undefined
             ? normalizeChannelPrices(data.channelPrices)
             : (existing.channelPrices || {}),
+          media: data.media !== undefined ? normalizeMedia(data.media) : normalizeMedia(existing.media),
           demo: false,
           updatedAt: now
         });
@@ -1099,6 +1138,7 @@
         competitionUrl,
         channel,
         channelPrices: data.channelPrices ? normalizeChannelPrices(data.channelPrices) : {},
+        media: normalizeMedia(data.media),
         demo: false,
         createdAt: now,
         updatedAt: now
@@ -2051,6 +2091,10 @@
 
   const StoreExtensions = {
     MOVEMENT_REASONS,
+    MEDIA_STATUS,
+    normalizeMedia,
+    mediaGaps,
+    mediaFolderName,
     FULFILLMENT,
     PURCHASE_STATUS,
 

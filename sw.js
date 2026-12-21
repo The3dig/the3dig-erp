@@ -18,6 +18,7 @@ const APP_SHELL = [
   './assets/js/sales.js',
   './assets/js/reports.js',
   './assets/js/nfe.js',
+  './assets/js/media.js',
   './assets/js/inventory.js',
   './assets/js/purchases.js',
   './assets/js/customers.js',

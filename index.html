@@ -639,6 +639,7 @@
       <div class="modal-tabs" role="tablist" aria-label="Seções do produto">
         <button type="button" class="modal-tab is-active" data-product-tab="basic" role="tab" aria-selected="true">Cadastro</button>
         <button type="button" class="modal-tab" data-product-tab="pricing" role="tab" aria-selected="false">Precificação</button>
+        <button type="button" class="modal-tab" data-product-tab="media" role="tab" aria-selected="false">Mídia</button>
       </div>
 
       <div class="modal-body">
@@ -688,6 +689,45 @@
         <section class="modal-panel" data-product-panel="pricing" hidden>
           <div class="pricing-preview" id="pricingPreview"></div>
           <p class="form-hint">Edite a venda e as taxas de cada canal — o lucro sai na hora (preço − custo total − taxas) e o % é sobre o custo total. Canal zerado não aparece no catálogo.</p>
+        </section>
+
+        <section class="modal-panel" data-product-panel="media" hidden>
+          <div class="field-row">
+            <label class="field">
+              <span>Situação da mídia</span>
+              <select id="mediaStatus">
+                <option value="falta">Falta produzir</option>
+                <option value="produzindo">Em produção</option>
+                <option value="pronto">Pronta</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Quantidade de fotos</span>
+              <input type="number" id="mediaPhotos" min="0" max="99" step="1" inputmode="numeric" placeholder="0">
+            </label>
+          </div>
+          <p class="modal-section-label">Tem…</p>
+          <div class="media-checks">
+            <label class="check-line"><input type="checkbox" id="mediaCoverWhite"> Capa em fundo branco <em>(exigida pelo Mercado Livre)</em></label>
+            <label class="check-line"><input type="checkbox" id="mediaVideo"> Vídeo do produto</label>
+            <label class="check-line"><input type="checkbox" id="mediaLifestyle"> Foto em uso / ambientada</label>
+            <label class="check-line"><input type="checkbox" id="mediaInfographic"> Medidas ou infográfico</label>
+          </div>
+          <label class="field">
+            <span>Link da pasta no Google Drive</span>
+            <input type="url" id="mediaDriveUrl" maxlength="500" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="media-folder">
+            <span>Nome sugerido para a pasta no Drive:</span>
+            <code id="mediaFolderName">—</code>
+            <button type="button" class="btn btn-soft btn-sm" id="mediaFolderCopy">Copiar</button>
+            <a class="btn btn-ghost btn-sm" id="mediaDriveOpen" href="#" target="_blank" rel="noopener" hidden>Abrir pasta</a>
+          </div>
+          <label class="field">
+            <span>Observação</span>
+            <input type="text" id="mediaNote" maxlength="300" placeholder="Ex: falta foto da embalagem" autocomplete="off">
+          </label>
+          <p class="form-hint" id="mediaGaps"></p>
         </section>
 
         <p class="form-error" id="productFormError" role="alert"></p>
@@ -1023,6 +1063,7 @@
   <script src="assets/js/sales.js?v=2.2.0"></script>
   <script src="assets/js/reports.js?v=2.2.0"></script>
   <script src="assets/js/nfe.js?v=2.2.0"></script>
+  <script src="assets/js/media.js?v=2.2.0"></script>
   <script src="assets/js/inventory.js?v=2.2.0"></script>
   <script src="assets/js/purchases.js?v=2.2.0"></script>
   <script src="assets/js/customers.js?v=2.2.0"></script>

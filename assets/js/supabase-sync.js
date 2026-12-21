@@ -136,6 +136,7 @@
       competition_url: product.competitionUrl || '',
       channel: product.channel || 'mercadolivre',
       channel_prices: Store().channelPricesFor ? Store().channelPricesFor(product) : (product.channelPrices || {}),
+      media: product.media || {},
       demo: product.demo === true,
       created_at: product.createdAt || new Date().toISOString()
     };
@@ -155,6 +156,7 @@
       competitionUrl: row.competition_url || '',
       channel: row.channel || 'mercadolivre',
       channelPrices: row.channel_prices && typeof row.channel_prices === 'object' ? row.channel_prices : {},
+      media: row.media && typeof row.media === 'object' ? row.media : {},
       demo: row.demo === true,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -363,11 +365,19 @@
     // (versões antigas trocavam o id local a cada leitura).
     const conflict = !known && name === 'products' ? 'sku' : spec.conflict;
     if (changed.length) {
-      await request(`${name}?on_conflict=${conflict}`, {
+      const send = (rows) => request(`${name}?on_conflict=${conflict}`, {
         method: 'POST',
         headers: { Prefer: spec.prefer || 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(changed)
+        body: JSON.stringify(rows)
       });
+      try {
+        await send(changed);
+      } catch (error) {
+        // Banco sem a coluna "media" (migração 20261221 ainda não rodada): envia sem ela.
+        if (name !== 'products' || !/media/.test(String(error.message))) throw error;
+        console.warn('[sync] coluna products.media ausente; rode a migração de mídia.');
+        await send(changed.map(({ media, ...rest }) => rest));
+      }
     }
 
     let deleted = 0;

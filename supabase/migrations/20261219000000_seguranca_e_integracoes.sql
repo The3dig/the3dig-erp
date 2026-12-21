@@ -41,6 +41,7 @@ create policy erp_members_self on public.erp_members for select
 -- ---------------------------------------------------------------------
 -- 2. Colunas que faltavam / novas
 -- ---------------------------------------------------------------------
+alter table public.products add column if not exists media jsonb not null default '{}'::jsonb;
 alter table public.cash_entries add column if not exists receipt_url text;
 alter table public.cash_entries add column if not exists receipt_name text;
 

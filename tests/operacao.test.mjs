@@ -120,3 +120,18 @@ test('compra: numeração PC- ignora números de nota fiscal', () => {
   const second = Store.savePurchase({ items: [{ sku: 'B', name: 'B', qty: 1, unitCost: 1 }] });
   assert.equal(second.purchase.number, 'PC-0001');
 });
+
+test('mídia: salva, preserva na edição e aponta o que falta', () => {
+  const Store = freshStore();
+  const p = Store.saveProduct({ sku: 'M/1', name: 'Pote: 500ml', price: 10, cost: 2, stock: 1, media: { status: 'produzindo', photos: 3, video: true, driveUrl: 'https://drive.google.com/x', bogus: 1 } }).product;
+  assert.equal(p.media.photos, 3);
+  assert.equal(p.media.video, true);
+  assert.equal(p.media.bogus, undefined);
+  Store.saveProduct({ id: p.id, sku: 'M/1', name: 'Pote: 500ml', price: 12, cost: 2, stock: 1 });
+  assert.equal(p.media.status, 'produzindo', 'editar sem mexer na mídia mantém os dados');
+  const gaps = plain(Store.mediaGaps(p));
+  assert.ok(gaps.includes('capa em fundo branco'));
+  assert.ok(!gaps.includes('vídeo'));
+  assert.equal(Store.mediaFolderName(p), 'M-1 - Pote- 500ml');
+  assert.equal(Store.normalizeMedia({ driveUrl: 'javascript:alert(1)' }).driveUrl, '');
+});

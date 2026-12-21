@@ -1380,6 +1380,7 @@
                 <strong title="${utils.escapeHtml(product.name)}">${utils.escapeHtml(product.name)}</strong>
                 <span>SKU ${utils.escapeHtml(product.sku)} · ${plural(entries.length, 'canal', 'canais')}</span>
                 ${missingCostBadge}
+                ${window.ERP.Media ? window.ERP.Media.badge(product) : ''}
                 <div class="prod-actions">
                   <button type="button" class="icon-btn" data-price-product="${utils.escapeHtml(product.id)}" title="Ver preços por canal" aria-label="Preços por canal de ${utils.escapeHtml(product.name)}">
                     <svg class="icon"><use href="#i-tag"/></svg>
@@ -1438,7 +1439,7 @@
   }
 
   function setProductTab(tab) {
-    const target = tab === 'pricing' ? 'pricing' : 'basic';
+    const target = tab === 'pricing' || tab === 'media' ? tab : 'basic';
     $$('[data-product-tab]').forEach((button) => {
       const active = button.dataset.productTab === target;
       button.classList.toggle('is-active', active);
@@ -1480,7 +1481,8 @@
       els.productMinStock.value = '0';
     }
 
-    setProductTab(opts.tab === 'pricing' ? 'pricing' : 'basic');
+    setProductTab(opts.tab);
+    if (window.ERP.Media) window.ERP.Media.fill(product);
     renderPricingPreview();
     els.productDialogTitle.textContent = product ? 'Editar produto' : 'Novo produto';
     els.productDialog.showModal();
@@ -1661,7 +1663,8 @@
       price: utils.parseMoney(els.productPrice.value),
       stock: utils.hasDigits(stockText) ? Number(stockText) : NaN,
       minStock: minStockText === '' ? 0 : (utils.hasDigits(minStockText) ? Number(minStockText) : NaN),
-      channelPrices: dialogChannelPrices
+      channelPrices: dialogChannelPrices,
+      media: window.ERP.Media ? window.ERP.Media.read() : undefined
     });
 
     if (!result.ok) {
