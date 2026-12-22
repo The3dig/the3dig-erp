@@ -70,3 +70,36 @@ test('marketplace conectado pelo servidor aparece como conectado', () => {
   assert.equal(Store.state.marketplaces.mercadolivre.credentials.account, 'THE3DIG');
   assert.equal(Store.state.marketplaces.mercadolivre.fees.commissionPct, 12.5);
 });
+
+test('vale a pena comprar: lucro por canal e % sobre o custo pago', () => {
+  const Store = freshStore();
+  Store.applyRemoteMarketplaces([
+    { id: 'mercadolivre', commission_pct: 12.5, fixed_fee: 6.85 },
+    { id: 'shopee', commission_pct: 20, fixed_fee: 4.5 },
+    { id: 'tiktok', commission_pct: 16, fixed_fee: 4 }
+  ]);
+  const by = Object.fromEntries(Store.compareChannels({ cost: 4.99, price: 15 }).map((r) => [r.channelId, r]));
+  assert.equal(by.shopee.profit, 2.51);
+  assert.equal(by.shopee.costPct, 50.3);
+  assert.equal(by.shopee.verdict, 'low', 'menos de R$ 3 por venda é lucro baixo');
+  assert.equal(by.tiktok.profit, 3.61);
+  assert.equal(by.tiktok.verdict, 'good');
+  assert.equal(by.whatsapp.profit, 10.01);
+  assert.equal(by.mercadolivre.profit, 1.28);
+
+  // "Pague até" realmente deixa 20% sobre o custo.
+  const max = by.tiktok.maxUnitCost;
+  assert.ok(Store.purchaseQuote({ cost: max, price: 15 }, 'tiktok').costPct >= 20);
+  assert.ok(Store.purchaseQuote({ cost: max + 0.02, price: 15 }, 'tiktok').costPct < 20);
+
+  // Kit: 10 panos de R$ 1,00 vendidos a R$ 26,90 no Mercado Livre.
+  const kit = Store.purchaseQuote({ cost: 1, price: 26.9, qty: 10 }, 'mercadolivre');
+  assert.equal(kit.cost, 10);
+  assert.equal(kit.profit, 6.69);
+
+  // Faixas por preço.
+  assert.equal(Store.purchaseQuote({ cost: 20, price: 60 }, 'tiktok').totalFees, 13.2);
+  assert.equal(Store.purchaseQuote({ cost: 20, price: 90 }, 'shopee').totalFees, 28.6);
+  assert.match(Store.purchaseQuote({ cost: 20, price: 90 }, 'mercadolivre').note, /Frete/);
+  assert.equal(Store.purchaseQuote({ cost: 9, price: 9 }, 'whatsapp').verdict, 'loss');
+});

@@ -147,6 +147,22 @@
     tiktok: { commissionPct: 10, fixedFee: 0 }
   };
 
+  // Faixas em que o canal cobra diferente conforme o preço. Abaixo da primeira faixa
+  // valem a comissão e a tarifa configuradas na aba Marketplaces.
+  const FEE_TIERS = {
+    shopee: [
+      { from: 80, commissionPct: 14, fixedFee: 16 },
+      { from: 100, commissionPct: 14, fixedFee: 20 },
+      { from: 200, commissionPct: 14, fixedFee: 26 }
+    ],
+    tiktok: [{ from: 50, commissionPct: 12, fixedFee: 6 }]
+  };
+  // No Mercado Livre, a partir daqui o frete grátis passa a ser pago pelo vendedor (varia por peso).
+  const ML_FREE_SHIPPING_FROM = 79;
+  const QUOTE_CHANNELS = ['mercadolivre', 'shopee', 'tiktok', 'whatsapp'];
+  const QUOTE_MIN_COST_PCT = 20;
+  const QUOTE_MIN_PROFIT = 3;
+
   const SEED_SKUS = ['FON-001', 'CAP-015', 'SMA-002', 'CAR-030', 'CXS-010', 'PEL-003', 'TEC-100'];
 
   const DEFAULT_SETTINGS = {
@@ -599,6 +615,48 @@
       net: profit,
       marginPct: sale > 0 ? utils.round2((profit / sale) * 100) : 0
     };
+  }
+
+  /**
+   * "Vale a pena comprar?": quanto sobra em um canal para um custo por peça e um preço de venda.
+   * input: { cost, price, qty (peças por anúncio), extra (embalagem) }
+   * A porcentagem é sobre o custo pago, não sobre o preço de venda.
+   */
+  function purchaseQuote(input, channelId) {
+    const src = input || {};
+    const unitCost = Math.max(0, Number(src.cost) || 0);
+    const price = Math.max(0, Number(src.price) || 0);
+    const qty = Math.max(1, Math.floor(Number(src.qty) || 1));
+    const extra = Math.max(0, Number(src.extra) || 0);
+    let fees = { commissionPct: 0, fixedFee: 0 };
+    let note = '';
+    if (channelId !== 'whatsapp') {
+      const base = feeConfig(channelId);
+      fees = { commissionPct: base.commissionPct, fixedFee: base.fixedFee };
+      (FEE_TIERS[channelId] || []).forEach((tier) => {
+        if (price >= tier.from) fees = { commissionPct: tier.commissionPct, fixedFee: tier.fixedFee };
+      });
+      if (channelId === 'mercadolivre' && price >= ML_FREE_SHIPPING_FROM) {
+        note = 'Frete pago por você nesse preço: confira no app';
+      }
+    }
+    const totalFees = utils.round2(price * (fees.commissionPct / 100) + fees.fixedFee);
+    const cost = utils.round2(unitCost * qty + extra);
+    const profit = utils.round2(price - cost - totalFees);
+    const costPct = cost > 0 ? utils.round2((profit / cost) * 100) : null;
+    const maxTotal = (price - totalFees) / (1 + QUOTE_MIN_COST_PCT / 100);
+    const maxUnitCost = Math.max(0, Math.floor(((maxTotal - extra) / qty) * 100 + 1e-6) / 100);
+    let verdict = 'good';
+    if (profit <= 0) verdict = 'loss';
+    else if ((costPct != null && costPct < QUOTE_MIN_COST_PCT) || profit < QUOTE_MIN_PROFIT) verdict = 'low';
+    return { channelId, price, qty, cost, ...fees, totalFees, profit, costPct, maxUnitCost, verdict, note };
+  }
+
+  function compareChannels(input) {
+    return QUOTE_CHANNELS.map((channelId) => {
+      const channel = SALES_CHANNELS.find((item) => item.id === channelId);
+      return { ...purchaseQuote(input, channelId), name: channel.name, channel };
+    });
   }
 
   function productChannelEntries(product) {
@@ -1521,6 +1579,10 @@
     channelEntriesFor,
 
     priceMargin,
+
+    purchaseQuote,
+
+    compareChannels,
 
     setSound(enabled) {
       state.settings.sound = Boolean(enabled);

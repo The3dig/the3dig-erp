@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=2.2.1">
+  <link rel="manifest" href="manifest.webmanifest?v=2.3.0">
   <link rel="apple-touch-icon" href="assets/icons/the3dig-icon.svg">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=2.2.1">
+  <link rel="stylesheet" href="assets/css/style.css?v=2.3.0">
 </head>
 <body class="auth-pending">
 
@@ -154,7 +154,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v2.2.1 · Compras, clientes e kardex</p>
+      <p class="sidebar-version">v2.3.0 · Compras, clientes e kardex</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -497,7 +497,7 @@
             <div>
               <p class="kicker">Precificação</p>
               <h1>Simulação</h1>
-              <p class="page-sub">Calcule taxas, lucro e margem antes de anunciar — com as taxas já configuradas na aba Marketplaces.</p>
+              <p class="page-sub">Digite o custo e o preço de venda: o lucro sai na hora, em cada loja.</p>
             </div>
             <div class="head-actions">
               <span class="secure-chip">
@@ -507,6 +507,67 @@
             </div>
           </div>
 
+          <section class="card sim-card sim-quick" id="simQuick">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon green"><svg class="icon"><use href="#i-bag"/></svg></span>
+                <div>
+                  <h2>Vale a pena comprar?</h2>
+                  <p>Lucro já sem as taxas. A % é sobre o custo pago.</p>
+                </div>
+              </div>
+              <button type="button" class="btn btn-soft" id="simClearBtn">Limpar</button>
+            </header>
+            <div class="sim-fields">
+              <label class="field">
+                <span>Custo por peça (R$)</span>
+                <input type="text" id="simCost" inputmode="decimal" placeholder="4,99" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Preço de venda (R$)</span>
+                <input type="text" id="simPrice" inputmode="decimal" placeholder="15,00" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Peças no kit</span>
+                <input type="text" id="simQty" inputmode="numeric" placeholder="1" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Embalagem (R$)</span>
+                <input type="text" id="simExtra" inputmode="decimal" placeholder="0,00" autocomplete="off">
+              </label>
+            </div>
+            <div class="sim-compare" id="simCompare" aria-live="polite"></div>
+          </section>
+
+          <section class="card sim-card sim-rivals-card" id="simRivalsCard">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon blue"><svg class="icon"><use href="#i-search"/></svg></span>
+                <div>
+                  <h2>Pesquisar concorrência</h2>
+                  <p id="simRivalsHint">Digite o nome do produto para buscar referências de preço.</p>
+                </div>
+              </div>
+              <label class="field sim-name-field">
+                <span>Nome do produto</span>
+                <input type="text" id="simName" maxlength="120" placeholder="Ex: pomada cascavel 240g" spellcheck="false">
+              </label>
+              <div class="sim-rivals-tools">
+                <label class="sim-rivals-extra" for="simRivalsExtra" title="Termo extra na busca — ex.: atacado ou caixa">
+                  <span>Extra</span>
+                  <select id="simRivalsExtra" autocomplete="off">
+                    <option value="">—</option>
+                    <option value="atacado">atacado</option>
+                    <option value="caixa">caixa</option>
+                  </select>
+                </label>
+                <div class="sim-rivals" id="simRivalsBar"></div>
+              </div>
+            </header>
+            <div class="sim-rivals-list" id="simRivalsList" hidden></div>
+          </section>
+
+          <div class="section-label sim-detail-label">Detalhe por loja</div>
           <div class="sim-channel-bar" id="simChannelBar" role="group" aria-label="Selecionar canal"></div>
 
           <div class="sim-grid">
@@ -515,29 +576,13 @@
                 <div class="card-title">
                   <span class="card-icon indigo"><svg class="icon"><use href="#i-sliders"/></svg></span>
                   <div>
-                    <h2>Dados do produto</h2>
-                    <p id="simFormHint">Resultados em tempo real: o custo já mostra o preço para empatar e o de 20%.</p>
+                    <h2>Taxas da loja</h2>
+                    <p id="simFormHint">Usa o custo e o preço digitados lá em cima.</p>
                   </div>
                 </div>
               </header>
 
               <div class="sim-fields">
-                <label class="field sim-field-wide">
-                  <span>Nome do produto</span>
-                  <input type="text" id="simName" maxlength="120" placeholder="Ex: Fone Bluetooth Pulse" spellcheck="false">
-                </label>
-                <label class="field">
-                  <span>Custo no fornecedor (R$)</span>
-                  <input type="text" id="simCost" inputmode="decimal" placeholder="0,00" autocomplete="off">
-                </label>
-                <label class="field">
-                  <span>Preço de venda desejado (R$)</span>
-                  <input type="text" id="simPrice" inputmode="decimal" placeholder="0,00" autocomplete="off">
-                </label>
-                <label class="field">
-                  <span>Embalagem / outros extras (R$) <em>(opcional)</em></span>
-                  <input type="text" id="simExtra" inputmode="decimal" placeholder="0,00" autocomplete="off">
-                </label>
                 <label class="field">
                   <span>Comissão (%)</span>
                   <input type="text" id="simCommission" inputmode="decimal" placeholder="Ex: 14" autocomplete="off">
@@ -556,7 +601,7 @@
                   <span class="card-icon green"><svg class="icon"><use href="#i-percent"/></svg></span>
                   <div>
                     <h2>Card de viabilidade</h2>
-                    <p>Margem sobre o preço de venda</p>
+                    <p>Porcentagem sobre o custo pago</p>
                   </div>
                 </div>
                 <span class="sim-seal" id="simSeal" hidden>—</span>
@@ -575,7 +620,7 @@
                     <em>preço − custo total − taxas</em>
                   </div>
                   <div class="sim-metric is-hero">
-                    <span>Margem</span>
+                    <span>Lucro sobre o custo</span>
                     <strong id="simMargin">0,0%</strong>
                     <em id="simMarginDetail">informe um preço de venda</em>
                   </div>
@@ -584,40 +629,17 @@
 
               <div class="sim-suggestions">
                 <div class="sim-suggestion">
-                  <span>Empatar (margem 0%)</span>
+                  <span>Preço para empatar</span>
                   <strong id="simBreakeven">—</strong>
                 </div>
                 <div class="sim-suggestion">
-                  <span>Preço para 20% de margem</span>
+                  <span>Preço para lucrar 20% do custo</span>
                   <strong id="simTarget20">—</strong>
                 </div>
               </div>
             </section>
           </div>
 
-          <section class="card sim-card sim-rivals-card">
-            <header class="card-head">
-              <div class="card-title">
-                <span class="card-icon blue"><svg class="icon"><use href="#i-search"/></svg></span>
-                <div>
-                  <h2>Pesquisar concorrência</h2>
-                  <p id="simRivalsHint">Digite o nome do produto para buscar referências de preço.</p>
-                </div>
-              </div>
-              <div class="sim-rivals-tools">
-                <label class="sim-rivals-extra" for="simRivalsExtra" title="Termo extra na busca — ex.: atacado ou caixa">
-                  <span>Extra</span>
-                  <select id="simRivalsExtra" autocomplete="off">
-                    <option value="">—</option>
-                    <option value="atacado">atacado</option>
-                    <option value="caixa">caixa</option>
-                  </select>
-                </label>
-                <div class="sim-rivals" id="simRivalsBar"></div>
-              </div>
-            </header>
-            <div class="sim-rivals-list" id="simRivalsList" hidden></div>
-          </section>
         </section>
       </main>
     </div>
@@ -1012,26 +1034,26 @@
   </noscript>
 
   <script src="assets/vendor/supabase-2.120.1.min.js"></script>
-  <script src="assets/js/config.js?v=2.2.1"></script>
-  <script src="assets/js/store.js?v=2.2.1"></script>
-  <script src="assets/js/importer.js?v=2.2.1"></script>
-  <script src="assets/js/ui.js?v=2.2.1"></script>
-  <script src="assets/js/auth.js?v=2.2.1"></script>
-  <script src="assets/js/supabase-sync.js?v=2.2.1"></script>
-  <script src="assets/js/integrations.js?v=2.2.1"></script>
-  <script src="assets/js/analytics.js?v=2.2.1"></script>
-  <script src="assets/js/sales.js?v=2.2.1"></script>
-  <script src="assets/js/reports.js?v=2.2.1"></script>
-  <script src="assets/js/nfe.js?v=2.2.1"></script>
-  <script src="assets/js/inventory.js?v=2.2.1"></script>
-  <script src="assets/js/purchases.js?v=2.2.1"></script>
-  <script src="assets/js/customers.js?v=2.2.1"></script>
-  <script src="assets/js/command.js?v=2.2.1"></script>
-  <script src="assets/js/app.js?v=2.2.1"></script>
+  <script src="assets/js/config.js?v=2.3.0"></script>
+  <script src="assets/js/store.js?v=2.3.0"></script>
+  <script src="assets/js/importer.js?v=2.3.0"></script>
+  <script src="assets/js/ui.js?v=2.3.0"></script>
+  <script src="assets/js/auth.js?v=2.3.0"></script>
+  <script src="assets/js/supabase-sync.js?v=2.3.0"></script>
+  <script src="assets/js/integrations.js?v=2.3.0"></script>
+  <script src="assets/js/analytics.js?v=2.3.0"></script>
+  <script src="assets/js/sales.js?v=2.3.0"></script>
+  <script src="assets/js/reports.js?v=2.3.0"></script>
+  <script src="assets/js/nfe.js?v=2.3.0"></script>
+  <script src="assets/js/inventory.js?v=2.3.0"></script>
+  <script src="assets/js/purchases.js?v=2.3.0"></script>
+  <script src="assets/js/customers.js?v=2.3.0"></script>
+  <script src="assets/js/command.js?v=2.3.0"></script>
+  <script src="assets/js/app.js?v=2.3.0"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=2.2.1', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2.3.0', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>

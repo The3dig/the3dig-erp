@@ -207,6 +207,11 @@
     els.simCost = $('#simCost');
     els.simPrice = $('#simPrice');
     els.simExtra = $('#simExtra');
+    els.simQty = $('#simQty');
+    els.simQuick = $('#simQuick');
+    els.simCompare = $('#simCompare');
+    els.simClearBtn = $('#simClearBtn');
+    els.simRivalsCard = $('#simRivalsCard');
     els.simCommission = $('#simCommission');
     els.simFixedFee = $('#simFixedFee');
     els.simResultCard = $('#simResultCard');
@@ -477,9 +482,13 @@
     });
 
     if (els.simForm) {
-      els.simForm.addEventListener('input', handleSimInput);
-      els.simForm.addEventListener('keydown', handleSimKeydown);
-      els.simForm.addEventListener('focusout', handleSimFocusout);
+      [els.simForm, els.simQuick, els.simRivalsCard].forEach((box) => {
+        if (!box) return;
+        box.addEventListener('input', handleSimInput);
+        box.addEventListener('keydown', handleSimKeydown);
+        box.addEventListener('focusout', handleSimFocusout);
+      });
+      if (els.simClearBtn) els.simClearBtn.addEventListener('click', clearSimQuick);
       els.simChannelBar.addEventListener('click', handleSimChannelClick);
       els.simRivalsBar.addEventListener('click', handleSimRivalsBarClick);
       els.simRivalsList.addEventListener('click', handleSimRivalsListClick);
@@ -877,7 +886,7 @@
     renderDashboard();
     renderProducts();
     renderMarketplaces();
-    renderSimChannels();
+    refreshSimFees();
     if (window.ERP.Sales) window.ERP.Sales.render();
     if (window.ERP.Reports) window.ERP.Reports.render();
     if (window.ERP.Purchases) window.ERP.Purchases.render();
@@ -2747,6 +2756,7 @@
     name: '',
     cost: '',
     price: '',
+    qty: '',
     extra: '',
     commission: '',
     fixedFee: '',
@@ -2783,6 +2793,25 @@
     }).join('');
   }
 
+  // As taxas vêm sempre da aba Marketplaces (nunca de uma simulação antiga guardada no
+  // aparelho), a não ser que o usuário tenha digitado outra taxa nesta sessão.
+  let simFeesEdited = false;
+
+  function loadSimFees() {
+    const fees = simFeesFor(simState.channel);
+    simState.commission = formatFeeInput(fees.commissionPct);
+    simState.fixedFee = formatFeeInput(fees.fixedFee);
+    els.simCommission.value = simState.commission;
+    els.simFixedFee.value = simState.fixedFee;
+  }
+
+  function refreshSimFees() {
+    renderSimChannels();
+    if (!els.simForm) return;
+    if (!simFeesEdited) loadSimFees();
+    recalcSim();
+  }
+
   function handleSimChannelClick(event) {
     const button = event.target.closest('[data-sim-channel]');
     if (!button) return;
@@ -2790,11 +2819,8 @@
     const channelId = button.dataset.simChannel;
     simState.channel = channelId;
 
-    const fees = simFeesFor(channelId);
-    simState.commission = formatFeeInput(fees.commissionPct);
-    simState.fixedFee = formatFeeInput(fees.fixedFee);
-    els.simCommission.value = simState.commission;
-    els.simFixedFee.value = simState.fixedFee;
+    simFeesEdited = false;
+    loadSimFees();
 
     renderSimChannels();
     saveSimState();
@@ -2811,6 +2837,7 @@
       simName: 'name',
       simCost: 'cost',
       simPrice: 'price',
+      simQty: 'qty',
       simExtra: 'extra',
       simCommission: 'commission',
       simFixedFee: 'fixedFee'
@@ -2818,6 +2845,7 @@
     const key = map[event.target.id];
     if (!key) return;
 
+    if (key === 'commission' || key === 'fixedFee') simFeesEdited = true;
     simState[key] = event.target.value;
     saveSimState();
     recalcSim();
@@ -2860,18 +2888,12 @@
       simState.channel = 'mercadolivre';
     }
 
-    if (!simState.commission && !simState.fixedFee) {
-      const fees = simFeesFor(simState.channel);
-      simState.commission = formatFeeInput(fees.commissionPct);
-      simState.fixedFee = formatFeeInput(fees.fixedFee);
-    }
-
     els.simName.value = simState.name;
     els.simCost.value = simState.cost;
     els.simPrice.value = simState.price;
+    els.simQty.value = simState.qty;
     els.simExtra.value = simState.extra;
-    els.simCommission.value = simState.commission;
-    els.simFixedFee.value = simState.fixedFee;
+    loadSimFees();
     if (els.simRivalsExtra) els.simRivalsExtra.value = simState.extraTerm || '';
   }
 
@@ -2881,16 +2903,72 @@
     return typeof max === 'number' ? Math.min(parsed, max) : parsed;
   }
 
-  function setSimSeal(marginPct) {
+  function simQty() {
+    const n = Math.floor(simNumber(simState.qty));
+    return n >= 1 ? Math.min(n, 1000) : 1;
+  }
+
+  function clearSimQuick() {
+    ['cost', 'price', 'qty', 'extra', 'name'].forEach((key) => { simState[key] = ''; });
+    els.simCost.value = '';
+    els.simPrice.value = '';
+    els.simQty.value = '';
+    els.simExtra.value = '';
+    els.simName.value = '';
+    saveSimState();
+    recalcSim();
+    els.simCost.focus();
+  }
+
+  const SIM_VERDICTS = {
+    loss: ['is-loss', 'Prejuízo'],
+    low: ['is-low', 'Lucro baixo'],
+    good: ['is-good', 'Vale a pena']
+  };
+
+  function renderSimCompare() {
+    if (!els.simCompare) return;
+    const price = simNumber(simState.price);
+    const cost = simNumber(simState.cost);
+    if (!(price > 0)) {
+      els.simCompare.innerHTML = '<p class="sim-compare-empty">Digite por quanto os outros vendem para ver o lucro em cada loja.</p>';
+      return;
+    }
+    const rows = Store.compareChannels({ cost, price, qty: simQty(), extra: simNumber(simState.extra) });
+    const perPiece = simQty() > 1 ? ' por peça' : '';
+    els.simCompare.innerHTML = rows.map((row) => {
+      const [tone, label] = SIM_VERDICTS[row.verdict];
+      const hasCost = row.cost > 0;
+      const profitText = hasCost ? utils.formatMoney(row.profit) : '—';
+      const pctText = hasCost ? `${formatPct(row.costPct)}% do custo` : 'digite o custo';
+      return `
+        <div class="sim-compare-row ${hasCost ? tone : ''}" data-sim-compare="${row.channelId}">
+          ${marketplaceLogo(row.channel, 'compact')}
+          <div class="sim-compare-main">
+            <strong>${escapeText(row.name)}</strong>
+            <span>Taxas ${utils.formatMoney(row.totalFees)} · pague até <b>${utils.formatMoney(row.maxUnitCost)}</b>${perPiece}</span>
+            ${row.note ? `<em>${escapeText(row.note)}</em>` : ''}
+          </div>
+          <div class="sim-compare-profit">
+            <strong>${profitText}</strong>
+            <span>${pctText}</span>
+            ${hasCost ? `<i>${label}</i>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('') + '<p class="sim-compare-hint">“Pague até” = custo máximo para sobrar 20% do custo. “Lucro baixo” = menos de 20% ou menos de R$ 3,00 por venda.</p>';
+  }
+
+  function setSimSeal(costPct, profit) {
     const seal = els.simSeal;
     seal.hidden = false;
     seal.classList.remove('is-loss', 'is-low', 'is-good');
-    if (marginPct <= 0) {
+    if (profit <= 0) {
       seal.classList.add('is-loss');
       seal.textContent = 'Prejuízo';
-    } else if (marginPct < 15) {
+    } else if (profit < 3 || (costPct != null && costPct < SIM_TARGET_MARGIN)) {
       seal.classList.add('is-low');
-      seal.textContent = 'Margem baixa';
+      seal.textContent = 'Lucro baixo';
     } else {
       seal.classList.add('is-good');
       seal.textContent = 'Vale a pena';
@@ -2903,10 +2981,11 @@
     return utils.formatMoney(utils.round2((totalCost + fixedFee) / factor));
   }
 
-  function simTargetPrice(totalCost, fixedFee, commissionPct, marginPct) {
-    const factor = 1 - commissionPct / 100 - marginPct / 100;
+  // Preço para o lucro ser uma porcentagem do custo pago (paguei R$ 15, 20% é R$ 3).
+  function simTargetPrice(totalCost, fixedFee, commissionPct, costPct) {
+    const factor = 1 - commissionPct / 100;
     if (factor <= 0) return '—';
-    return utils.formatMoney(utils.round2((totalCost + fixedFee) / factor));
+    return utils.formatMoney(utils.round2((totalCost * (1 + costPct / 100) + fixedFee) / factor));
   }
 
   function recalcSim() {
@@ -2916,12 +2995,13 @@
     const commissionPct = simNumber(simState.commission, 99.99);
     const fixedFee = simNumber(simState.fixedFee);
 
-    const totalCost = utils.round2(cost + extra);
+    const totalCost = utils.round2(cost * simQty() + extra);
     const commissionValue = price * (commissionPct / 100);
     const fees = utils.round2(commissionValue + fixedFee);
     const profit = utils.round2(price - totalCost - fees);
-    const marginPct = price > 0 ? (profit / price) * 100 : null;
+    const costPct = totalCost > 0 ? (profit / totalCost) * 100 : null;
 
+    renderSimCompare();
     els.simTotalFees.textContent = utils.formatMoney(fees);
     els.simFeesDetail.textContent = commissionPct > 0
       ? `comissão ${formatPct(commissionPct)}% (${utils.formatMoney(commissionValue)}) + tarifa ${utils.formatMoney(fixedFee)}`
@@ -2931,9 +3011,9 @@
       els.simProfit.textContent = utils.formatMoney(profit);
       els.simProfit.classList.toggle('is-neg', profit < 0);
       els.simProfit.classList.toggle('is-pos', profit > 0);
-      els.simMargin.textContent = `${formatPct(marginPct)}%`;
-      els.simMarginDetail.textContent = `${utils.formatMoney(profit)} por venda`;
-      setSimSeal(marginPct);
+      els.simMargin.textContent = costPct == null ? '—' : `${formatPct(costPct)}%`;
+      els.simMarginDetail.textContent = costPct == null ? 'informe o custo' : `${utils.formatMoney(profit)} por venda`;
+      setSimSeal(costPct, profit);
     } else {
       els.simProfit.textContent = '—';
       els.simProfit.classList.remove('is-neg', 'is-pos');
@@ -2942,7 +3022,7 @@
       els.simSeal.hidden = true;
     }
 
-    // Empate (0%) e 20% de margem saem assim que existe custo total — preço de venda é opcional.
+    // Empate e 20% sobre o custo saem assim que existe custo total — preço de venda é opcional.
     if (totalCost > 0) {
       els.simBreakeven.textContent = simBreakevenPrice(totalCost, fixedFee, commissionPct);
       els.simTarget20.textContent = simTargetPrice(totalCost, fixedFee, commissionPct, SIM_TARGET_MARGIN);
@@ -3041,6 +3121,7 @@
         name: String(item.name).trim().slice(0, 120),
         cost: Number(item.cost) || 0,
         extra: Number(item.extra) || 0,
+        qty: Math.max(1, Math.floor(Number(item.qty) || 1)),
         channel: MARKETPLACES.some((market) => market.id === item.channel) ? item.channel : 'mercadolivre',
         commission: Number(item.commission) || 0,
         fixedFee: Number(item.fixedFee) || 0
@@ -3064,6 +3145,7 @@
       name: name.slice(0, 120),
       cost: simNumber(simState.cost),
       extra: simNumber(simState.extra),
+      qty: simQty(),
       channel: simState.channel,
       commission: simNumber(simState.commission, 99.99),
       fixedFee: simNumber(simState.fixedFee)
@@ -3083,7 +3165,7 @@
   }
 
   function simRivalTargetPrice(entry) {
-    const totalCost = utils.round2((Number(entry.cost) || 0) + (Number(entry.extra) || 0));
+    const totalCost = utils.round2((Number(entry.cost) || 0) * (entry.qty || 1) + (Number(entry.extra) || 0));
     if (totalCost <= 0) return '—';
     return simTargetPrice(totalCost, Number(entry.fixedFee) || 0, Number(entry.commission) || 0, SIM_TARGET_MARGIN);
   }
@@ -3159,20 +3241,20 @@
     simState.name = entry.name;
     simState.cost = entry.cost > 0 ? formatFeeInput(entry.cost) : '';
     simState.extra = entry.extra > 0 ? formatFeeInput(entry.extra) : '';
+    simState.qty = entry.qty > 1 ? String(entry.qty) : '';
     simState.price = '';
     if (MARKETPLACES.some((market) => market.id === entry.channel)) {
       simState.channel = entry.channel;
-      const fees = simFeesFor(entry.channel);
-      simState.commission = entry.commission > 0 ? formatFeeInput(entry.commission) : formatFeeInput(fees.commissionPct);
-      simState.fixedFee = entry.fixedFee > 0 ? formatFeeInput(entry.fixedFee) : formatFeeInput(fees.fixedFee);
     }
+    // Taxas sempre as atuais do canal, não as do dia em que o produto foi salvo.
+    simFeesEdited = false;
+    loadSimFees();
 
     els.simName.value = simState.name;
     els.simCost.value = simState.cost;
     els.simPrice.value = '';
+    els.simQty.value = simState.qty;
     els.simExtra.value = simState.extra;
-    els.simCommission.value = simState.commission;
-    els.simFixedFee.value = simState.fixedFee;
 
     renderSimChannels();
     saveSimState();
