@@ -410,13 +410,14 @@ begin
   assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 8, 'cancelou antes de enviar: a loja repôs';
   insert into public.stock_movements (id, product_id, sku, delta, reason, ref, apply) values ('tsr_m8', 'tsr_a', 'TSR-A', -5, 'venda', 'tsr_t2', true);
   update public.sales set status = 'cancelled' where id = 'tsr_t2';
+  assert (select stock = 13 and sync_state = 'pendente' from public.marketplace_listings where id = 'm_tiktok_tsr'), 'devolvida: a loja repôs antes de a peça chegar';
   perform public.settle_return('tsr_t2', true);
-  assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 8, 'devolução depois do envio a loja não repõe';
+  assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 13, 'a peça chegou: a loja não repõe outra vez';
   insert into public.marketplace_listings (id, channel, item_id, sku, title, stock, source) values
     ('m_tiktok_tsr2', 'tiktok', 'TSRT2', 'TSR-A', 'Anotado de novo', 5, 'manual');
   insert into public.sales (id, sale_at, channel, channel_id, total, stock_applied, items) values
     ('tsr_t3', now(), 'TikTok Shop', 'tiktok', 20, true, '[{"productId":"tsr_a","sku":"TSR-A","qty":1}]');
-  assert (select sum(stock) from public.marketplace_listings where id like 'm_tiktok_tsr%') = 13, 'dois anúncios do mesmo produto: a pessoa confere';
+  assert (select sum(stock) from public.marketplace_listings where id like 'm_tiktok_tsr%') = 18, 'dois anúncios do mesmo produto: a pessoa confere';
 
   -- Alguém com login mas sem acesso ao ERP.
   perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);

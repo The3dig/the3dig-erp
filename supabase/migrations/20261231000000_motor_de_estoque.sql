@@ -907,8 +907,9 @@ for each row execute function erp.sales_stale();
 
 /*
   Loja corrigida à mão: quando a venda é registrada aqui, a loja já baixou o anúncio dela; quando é
-  cancelada antes do envio, já repôs. Anota o mesmo, para o ERP não pedir correção do que está certo.
-  A peça que volta depois de enviada a loja não repõe sozinha: aí a correção é necessária.
+  cancelada ou devolvida, já repôs (no TikTok, "Reposição automática"). Anota o mesmo, para o ERP não
+  pedir correção do que está certo. Enquanto a peça devolvida não chega, a loja mostra uma a mais do
+  que existe: aí o ERP pede a correção.
 */
 create or replace function erp.sales_typed_listing()
 returns trigger language plpgsql security definer set search_path = ''
@@ -919,7 +920,7 @@ declare
 begin
   if new.status = 'paid' and new.stock_applied and not v_was then
     v_sign := -1;
-  elsif v_was and old.status = 'paid' and new.status = 'cancelled' and not new.stock_applied then
+  elsif v_was and old.status = 'paid' and new.status = 'cancelled' then
     v_sign := 1;
   else
     return null;
