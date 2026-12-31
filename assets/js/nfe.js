@@ -32,7 +32,7 @@
     const n = Number(value(xml, name));
     return Number.isFinite(n) ? n : 0;
   };
-  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const round2 = (n) => Math.sign(n) * Math.round(Number((Math.abs(Number(n) || 0) * 100).toPrecision(13))) / 100 || 0;
 
   function parse(xmlText) {
     const xml = String(xmlText || '');

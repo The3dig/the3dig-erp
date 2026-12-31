@@ -136,15 +136,19 @@
     }
   ];
 
-  // Valores iniciais de referência. O lojista deve ajustar para o contrato real
+  // Valores iniciais de referência (dez/2026). O lojista deve ajustar para o contrato real
   // de cada canal na aba Marketplaces.
+  // Mercado Livre: média real cobrada nos anúncios da loja (12,5% + R$ 6,85 abaixo de R$ 79).
+  // Shopee (CNPJ): 20% + R$ 4,50 por item até R$ 79,99.
+  // TikTok Shop: 10% de comissão + 6% do programa de frete = 16%, mais R$ 4 por item abaixo de R$ 50.
+  // Amazon (plano individual): 15% + R$ 2 por item. Magalu: 20% + R$ 5 por item (planilha da loja).
   const DEFAULT_FEES = {
-    mercadolivre: { commissionPct: 14, fixedFee: 6.5 },
-    shopee: { commissionPct: 14, fixedFee: 4 },
-    amazon: { commissionPct: 15, fixedFee: 0 },
-    magalu: { commissionPct: 16, fixedFee: 0 },
+    mercadolivre: { commissionPct: 12.5, fixedFee: 6.85 },
+    shopee: { commissionPct: 20, fixedFee: 4.5 },
+    amazon: { commissionPct: 15, fixedFee: 2 },
+    magalu: { commissionPct: 20, fixedFee: 5 },
     shein: { commissionPct: 16, fixedFee: 0 },
-    tiktok: { commissionPct: 10, fixedFee: 0 }
+    tiktok: { commissionPct: 16, fixedFee: 4 }
   };
 
   // Faixas em que o canal cobra diferente conforme o preço. Abaixo da primeira faixa
@@ -159,7 +163,7 @@
   };
   // No Mercado Livre, a partir daqui o frete grátis passa a ser pago pelo vendedor (varia por peso).
   const ML_FREE_SHIPPING_FROM = 79;
-  const QUOTE_CHANNELS = ['mercadolivre', 'shopee', 'tiktok', 'whatsapp'];
+  const QUOTE_CHANNELS = ['mercadolivre', 'shopee', 'tiktok', 'magalu', 'amazon', 'whatsapp'];
   const QUOTE_MIN_COST_PCT = 20;
   const QUOTE_MIN_PROFIT = 3;
 
@@ -169,6 +173,21 @@
     sound: true,
     sheetSyncUrl: ''
   };
+
+  // Só produto "ativo" é oferecido nas lojas; nos outros, a quantidade nas lojas vai a zero.
+  const SITUATIONS = [
+    { id: 'ativo', label: 'Ativo', tone: 'green', hint: 'À venda nas lojas' },
+    { id: 'pausado', label: 'Pausado', tone: 'amber', hint: 'Fora das lojas por enquanto' },
+    { id: 'descontinuado', label: 'Descontinuado', tone: 'gray', hint: 'Não vendo mais' },
+    { id: 'duplicado', label: 'Duplicado', tone: 'gray', hint: 'Cadastro repetido' }
+  ];
+  // Antes da versão 3 a situação era escrita na frente do nome: "[DESCONTINUADO] Vela".
+  const SITUATION_TAG = /^\s*\[(descontinuado|pausado|duplicado)\]\s*(?=\S)/i;
+  const TO_SHIP = ['novo', 'separado'];
+
+  // Liga quando o banco tem o motor de estoque (versão 5): o aparelho manda "-1" ou
+  // "contei 5" e quem faz a conta é o banco. Sem ele, vale a conta do aparelho.
+  let ledger = false;
 
   /* ---------------------------------------------------------
      Utilidades
@@ -180,10 +199,11 @@
       return `${prefix || 'id'}_${Date.now().toString(36)}${rand}`;
     },
 
+    /** Centavos, com meio centavo subindo como na planilha e no banco (em binário, 2,235 vira 2,23499…). */
     round2(value) {
       const n = Number(value);
       if (!Number.isFinite(n)) return 0;
-      return Math.round((n + Number.EPSILON) * 100) / 100;
+      return Math.sign(n) * Math.round(Number((Math.abs(n) * 100).toPrecision(13))) / 100 + 0;
     },
 
     dateKey(value) {
@@ -325,6 +345,9 @@
         apiConnected: false,
         credentials: normalizeCredentials(null),
         fees: defaultFees(market.id),
+        autoStock: false,
+        stockReserve: 0,
+        stockCap: null,
         updatedAt: null,
         lastSync: null
       };
@@ -345,6 +368,9 @@
         apiConnected,
         credentials,
         fees: src.fees ? normalizeFees(src.fees) : defaultFees(market.id),
+        autoStock: src.autoStock === true,
+        stockReserve: Math.max(0, Math.floor(Number(src.stockReserve) || 0)),
+        stockCap: src.stockCap == null ? null : Math.max(0, Math.floor(Number(src.stockCap) || 0)),
         updatedAt: validIso(src.updatedAt),
         lastSync: validIso(src.lastSync),
         lastError: typeof src.lastError === 'string' ? src.lastError.slice(0, 300) : ''
@@ -361,15 +387,41 @@
     };
   }
 
+  /** Componentes do kit: [{ sku, qty }], sem repetir SKU. */
+  function normalizeKit(raw) {
+    const out = [];
+    (Array.isArray(raw) ? raw : []).forEach((item) => {
+      const sku = String((item && item.sku) || '').trim().slice(0, 40);
+      const qty = Math.min(999, Math.floor(Number(item && item.qty)));
+      if (!sku || !(qty >= 1)) return;
+      const same = out.find((part) => part.sku.toUpperCase() === sku.toUpperCase());
+      if (same) same.qty += qty;
+      else out.push({ sku, qty });
+    });
+    return out.slice(0, 20);
+  }
+
+  function normalizePackaging(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const json = JSON.stringify(raw);
+    return json.length <= 6000 ? JSON.parse(json) : {};
+  }
+
   function normalizeProduct(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const sku = String(raw.sku == null ? '' : raw.sku).trim().slice(0, 40);
-    const name = String(raw.name == null ? '' : raw.name).trim().slice(0, 90);
+    const fullName = String(raw.name == null ? '' : raw.name).trim();
+    const tag = SITUATION_TAG.exec(fullName);
+    const name = (tag ? fullName.slice(tag[0].length) : fullName).trim().slice(0, 90);
     if (!sku || !name) return null;
     const price = Number(raw.price);
     if (!Number.isFinite(price) || price < 0) return null;
+    // Estoque negativo é informação: vendeu sem ter. O produto não pode sumir da tela por isso.
     const stockNumber = Number(raw.stock);
-    if (!Number.isFinite(stockNumber) || stockNumber < 0) return null;
+    if (!Number.isFinite(stockNumber)) return null;
+    const situation = SITUATIONS.some((item) => item.id === raw.situation && item.id !== 'ativo')
+      ? raw.situation
+      : (tag ? tag[1].toLowerCase() : 'ativo');
     const minNumber = Number(raw.minStock);
     const minStock = Number.isFinite(minNumber) && minNumber >= 0 ? Math.floor(minNumber) : 0;
     const costNumber = Number(raw.cost);
@@ -394,8 +446,12 @@
       price: utils.round2(price),
       cost,
       extraCost,
-      stock: Math.floor(stockNumber),
+      stock: Math.trunc(stockNumber),
       minStock,
+      situation,
+      kit: normalizeKit(raw.kit),
+      photoUrl: /^https:\/\//i.test(String(raw.photoUrl || '')) ? String(raw.photoUrl).slice(0, 1000) : '',
+      packaging: normalizePackaging(raw.packaging),
       competitionPrice,
       competitionUrl,
       channel,
@@ -426,7 +482,8 @@
         unitPrice: utils.round2(unitPrice),
         cost: Number.isFinite(costNumber) && costNumber >= 0 ? utils.round2(costNumber) : 0,
         fees: Number.isFinite(feesNumber) && feesNumber >= 0 ? utils.round2(feesNumber) : 0,
-        profit: Number.isFinite(profitNumber) ? utils.round2(profitNumber) : null
+        profit: item.profit != null && Number.isFinite(profitNumber) ? utils.round2(profitNumber) : null,
+        ...(typeof item.listingId === 'string' && item.listingId ? { listingId: item.listingId } : {})
       };
     }).filter(Boolean);
     if (!items.length) return null;
@@ -437,7 +494,7 @@
       ? utils.round2(givenTotal)
       : computedTotal;
     const profitNumber = Number(raw.profit);
-    const profit = Number.isFinite(profitNumber)
+    const profit = raw.profit != null && Number.isFinite(profitNumber)
       ? utils.round2(profitNumber)
       : items.every((item) => item.profit != null)
         ? utils.round2(items.reduce((sum, item) => sum + item.profit, 0))
@@ -459,6 +516,8 @@
         ? raw.fulfillment
         : (validIso(raw.at) && Date.now() - new Date(raw.at).getTime() > 3 * 86400000 ? 'entregue' : 'novo'),
       fulfillmentAt: validIso(raw.fulfillmentAt),
+      shipBy: validIso(raw.shipBy),
+      stockApplied: raw.stockApplied === true,
       tracking: raw.tracking ? String(raw.tracking).trim().slice(0, 60) : '',
       customerId: typeof raw.customerId === 'string' && raw.customerId ? raw.customerId : null,
       customerName: raw.customerName ? String(raw.customerName).trim().slice(0, 90) : '',
@@ -543,6 +602,11 @@
     };
   }
 
+  /** Lançamento do caixa que nasceu junto com a venda (o servidor usa o mesmo nome). */
+  function cashIdOf(saleId) {
+    return `cx_${saleId}`;
+  }
+
   function sortCashEntries(list) {
     return (Array.isArray(list) ? list : []).sort((a, b) => (
       String(b.entryDate).localeCompare(String(a.entryDate)) ||
@@ -598,9 +662,28 @@
     };
   }
 
+  /** Taxas que valem para um preço: a configuração do canal, trocada pela faixa de preço quando houver. */
+  function feesForPrice(channelId, price) {
+    const base = feeConfig(channelId);
+    const value = Math.max(0, Number(price) || 0);
+    let fees = { commissionPct: base.commissionPct, fixedFee: base.fixedFee };
+    (FEE_TIERS[base.id] || []).forEach((tier) => {
+      if (value >= tier.from) fees = { commissionPct: tier.commissionPct, fixedFee: tier.fixedFee };
+    });
+    return { id: base.id, ...fees };
+  }
+
+  /** Quanto a loja cobra, em reais, para vender por este preço (venda direta não tem taxa). */
+  function feeAmount(channelId, price) {
+    const value = Number(price) || 0;
+    if (value <= 0 || !MARKETPLACES.some((market) => market.id === channelId)) return 0;
+    const fees = feesForPrice(channelId, value);
+    return utils.round2(value * (fees.commissionPct / 100) + fees.fixedFee);
+  }
+
   function priceMargin(price, cost, channelId) {
-    const fees = feeConfig(channelId);
     const sale = Math.max(0, Number(price) || 0);
+    const fees = feesForPrice(channelId, sale);
     const base = Math.max(0, Number(cost) || 0);
     const commission = utils.round2(sale * (fees.commissionPct / 100));
     const totalFees = utils.round2(commission + fees.fixedFee);
@@ -631,11 +714,8 @@
     let fees = { commissionPct: 0, fixedFee: 0 };
     let note = '';
     if (channelId !== 'whatsapp') {
-      const base = feeConfig(channelId);
-      fees = { commissionPct: base.commissionPct, fixedFee: base.fixedFee };
-      (FEE_TIERS[channelId] || []).forEach((tier) => {
-        if (price >= tier.from) fees = { commissionPct: tier.commissionPct, fixedFee: tier.fixedFee };
-      });
+      const tiered = feesForPrice(channelId, price);
+      fees = { commissionPct: tiered.commissionPct, fixedFee: tiered.fixedFee };
       if (channelId === 'mercadolivre' && price >= ML_FREE_SHIPPING_FROM) {
         note = 'Frete pago por você nesse preço: confira no app';
       }
@@ -757,6 +837,13 @@
 
   let state = null;
   let storageAvailable = true;
+  let listener = null; // a sincronização: "tem coisa nova para enviar"
+  let quiet = 0;       // > 0 enquanto se grava algo que não precisa ir para o banco
+
+  function quietly(fn) {
+    quiet += 1;
+    try { return fn(); } finally { quiet -= 1; }
+  }
 
   function detectStorage() {
     try {
@@ -770,6 +857,7 @@
   }
 
   function persist() {
+    if (listener && !quiet) listener();
     if (!storageAvailable) return false;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -779,7 +867,7 @@
     }
   }
 
-  function load() {
+  function load(options) {
     storageAvailable = detectStorage();
 
     let parsed = null;
@@ -802,8 +890,101 @@
       state = createSeedState();
     }
 
-    persist();
+    // Só leitura quando outra aba acabou de gravar: gravar de volta faria uma responder à outra sem parar.
+    if (!(options && options.readOnly)) persist();
     return state;
+  }
+
+  /* ---------------------------------------------------------
+     Estoque: toda mudança de quantidade passa por aqui
+     --------------------------------------------------------- */
+
+  function findBySku(sku, list) {
+    const key = String(sku || '').trim().toUpperCase();
+    if (!key) return null;
+    return (list || state.products).find((product) => product.sku.toUpperCase() === key) || null;
+  }
+
+  function isKit(product) {
+    return Boolean(product && Array.isArray(product.kit) && product.kit.length);
+  }
+
+  /** Quantos kits dá para montar com o que tem. */
+  function kitAvailable(kit, list) {
+    if (!kit.length) return 0;
+    return Math.min(...kit.map((part) => {
+      const item = findBySku(part.sku, list);
+      return item ? Math.floor(Math.max(0, item.stock) / part.qty) : 0;
+    }));
+  }
+
+  /** O estoque do kit nunca é digitado: é sempre a conta dos componentes. */
+  function refreshKits(list) {
+    (list || state.products).forEach((product) => {
+      if (isKit(product)) product.stock = kitAvailable(product.kit, list);
+    });
+  }
+
+  /** Itens que saem da prateleira: o próprio produto ou os componentes do kit. */
+  function stockParts(product, qty) {
+    if (!isKit(product)) return [{ product, qty }];
+    return product.kit
+      .map((part) => ({ product: findBySku(part.sku), qty: part.qty * qty, kit: product.sku }))
+      .filter((part) => part.product);
+  }
+
+  /** Entrada (+) ou saída (−). No kit, mexe nos componentes. */
+  function moveStock(product, delta, reason, ref, note) {
+    const now = new Date().toISOString();
+    stockParts(product, delta).forEach((part) => {
+      const before = part.product.stock;
+      const wished = before + part.qty;
+      // Com o motor do banco o negativo aparece (vendeu sem ter); sem ele, para no zero.
+      part.product.stock = ledger ? wished : Math.max(0, wished);
+      part.product.updatedAt = now;
+      recordMovement(part.product, before, part.product.stock, reason, ref,
+        [part.kit ? `Kit ${part.kit}` : '', note || ''].filter(Boolean).join(' · '));
+    });
+    refreshKits();
+  }
+
+  /** Contagem: "tem N". Vale o número contado, mesmo que o banco já esteja com outro. */
+  function countStock(product, value, reason, note) {
+    if (isKit(product)) return;
+    const before = product.stock;
+    product.stock = value;
+    product.updatedAt = new Date().toISOString();
+    recordMovement(product, before, value, reason, null, note, value);
+    refreshKits();
+  }
+
+  function setStock(product, stock, reason, note) {
+    const before = product.stock;
+    const why = MOVEMENT_REASONS[reason] ? reason : 'ajuste';
+    const same = stock === before;
+    if (same && !(ledger && why === 'inventario')) return { ok: true, product, before, unchanged: true };
+    if (why === 'perda' || why === 'devolucao') moveStock(product, stock - before, why, null, note);
+    else countStock(product, stock, why, note);
+    persist();
+    return { ok: true, product, before, unchanged: same };
+  }
+
+  /** Vendidos que ainda não saíram daqui: já não estão à venda, mas estão na prateleira. */
+  function reservations() {
+    const map = new Map();
+    if (!state) return map;
+    state.sales.forEach((sale) => {
+      if (sale.status === 'cancelled' || sale.demo || !TO_SHIP.includes(sale.fulfillment)) return;
+      sale.items.forEach((item) => {
+        const product = findBySku(item.sku) || state.products.find((p) => p.id === item.productId);
+        if (!product) return;
+        stockParts(product, item.qty).forEach((part) => {
+          const key = part.product.sku.toUpperCase();
+          map.set(key, (map.get(key) || 0) + part.qty);
+        });
+      });
+    });
+    return map;
   }
 
   function marketplaceStatus(id) {
@@ -826,10 +1007,14 @@
     return { key: 'disconnected', label: 'Não conectado', tone: 'gray' };
   }
 
+  function isActive(product) {
+    return product.situation === 'ativo';
+  }
+
   function lowStock() {
     if (!state) return [];
     return state.products
-      .filter((product) => Number(product.minStock) > 0 && product.stock <= product.minStock)
+      .filter((product) => isActive(product) && Number(product.minStock) > 0 && product.stock <= product.minStock)
       .sort((a, b) => {
         const ratioA = a.stock / Math.max(a.minStock, 1);
         const ratioB = b.stock / Math.max(b.minStock, 1);
@@ -838,10 +1023,38 @@
       });
   }
 
+  /** O que pede compra ou conferência: vendido sem ter, acabou, e abaixo do mínimo — nessa ordem. */
+  function stockAlerts() {
+    if (!state) return [];
+    const rank = (product) => (product.stock < 0 ? 0 : (product.stock === 0 ? 1 : 2));
+    return state.products
+      .filter((product) => isActive(product) && !isKit(product)
+        && (product.stock <= 0 || (Number(product.minStock) > 0 && product.stock <= product.minStock)))
+      .sort((a, b) => rank(a) - rank(b) || a.stock - b.stock || a.name.localeCompare(b.name, 'pt-BR'))
+      .map((product) => ({ product, level: ['negativo', 'zerado', 'baixo'][rank(product)] }));
+  }
+
   function todaySales() {
     if (!state) return [];
     const key = utils.dateKey(new Date());
     return state.sales.filter((sale) => sale.status !== 'cancelled' && utils.dateKey(sale.at) === key);
+  }
+
+  /** Pedidos que ainda precisam sair. O prazo da loja vem primeiro; sem prazo, o mais antigo. */
+  function salesToShip() {
+    if (!state) return [];
+    const due = (sale) => new Date(sale.shipBy || sale.at).getTime();
+    return state.sales
+      .filter((sale) => sale.status !== 'cancelled' && !sale.demo && TO_SHIP.includes(sale.fulfillment))
+      .sort((a, b) => due(a) - due(b));
+  }
+
+  // As lojas repassam depois da entrega. Sem a data certa, o Caixa espera duas semanas.
+  const PAYOUT_DAYS = 15;
+
+  /** O que sobra depois das taxas da loja (o que ela vai repassar). */
+  function saleNet(sale) {
+    return utils.round2(sale.total - sale.items.reduce((sum, item) => sum + (Number(item.fees) || 0), 0));
   }
 
   function todayTotals() {
@@ -862,34 +1075,40 @@
   }
 
   function inventorySummary() {
+    // Kit não conta: as peças dele já estão no estoque dos componentes.
     const products = state ? state.products : [];
-    const units = products.reduce((sum, product) => sum + product.stock, 0);
-    const value = utils.round2(products.reduce((sum, product) => sum + product.stock * product.price, 0));
-    const costValue = utils.round2(products.reduce((sum, product) => sum + product.stock * totalCostOf(product), 0));
+    const real = products.filter((product) => !isKit(product) && product.stock > 0);
+    const units = real.reduce((sum, product) => sum + product.stock, 0);
+    const value = utils.round2(real.reduce((sum, product) => sum + product.stock * product.price, 0));
+    const costValue = utils.round2(real.reduce((sum, product) => sum + product.stock * totalCostOf(product), 0));
     return {
       products: products.length,
+      active: products.filter(isActive).length,
       units,
       value,
       costValue,
       potentialProfit: utils.round2(value - costValue),
-      low: products.filter((product) => Number(product.minStock) > 0 && product.stock <= product.minStock).length
+      low: lowStock().length
     };
   }
 
   function catalogIssues() {
-    if (!state) return { missingCost: [], zeroStock: [], total: 0 };
-    const missingCost = state.products.filter((product) => !(totalCostOf(product) > 0));
-    const zeroStock = state.products.filter((product) => Number(product.stock) === 0);
+    if (!state) return { missingCost: [], zeroStock: [], negative: [], noPhoto: [], noPrice: [], total: 0 };
+    const active = state.products.filter(isActive);
+    const missingCost = active.filter((product) => !(totalCostOf(product) > 0));
     return {
       missingCost,
-      zeroStock,
+      zeroStock: active.filter((product) => product.stock === 0),
+      negative: active.filter((product) => product.stock < 0),
+      noPhoto: active.filter((product) => !product.photoUrl),
+      noPrice: active.filter((product) => !channelEntriesFor(product.channelPrices, 0).length),
       total: missingCost.length
     };
   }
 
   function channelDashboard(channelId) {
     if (!state) {
-      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, products: 0, units: 0, low: 0, missingCost: 0, attention: 0, status: marketplaceStatus(channelId) };
+      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, products: 0, units: 0, low: 0, missingCost: 0, toShip: 0, attention: 0, status: marketplaceStatus(channelId) };
     }
 
     const sales = todaySales().filter((sale) => {
@@ -902,17 +1121,20 @@
     const items = sales.reduce((sum, sale) => (
       sum + sale.items.reduce((itemSum, item) => itemSum + item.qty, 0)
     ), 0);
-    const products = state.products.filter((product) => (
-      (product.channel || DEFAULT_CHANNEL) === channelId
-    ));
+    // Produto "está no canal" quando tem preço para ele.
+    const products = state.products.filter((product) => {
+      const entry = product.channelPrices && product.channelPrices[channelId];
+      return isActive(product) && Boolean(entry && Number(entry.price) > 0);
+    });
     const low = products.filter((product) => (
       Number(product.minStock) > 0 && product.stock <= product.minStock
     ));
     const missingCost = products.filter((product) => !(totalCostOf(product) > 0));
-    const units = products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
+    // Kit é feito das peças que já entram na conta.
+    const units = products.filter((product) => !isKit(product)).reduce((sum, product) => sum + Math.max(0, product.stock), 0);
     const status = marketplaceStatus(channelId);
-    const attention = low.length + missingCost.length
-      + (status.key !== 'connected' && products.length ? 1 : 0);
+    const toShip = salesToShip().filter((sale) => sale.channelId === channelId).length;
+    const attention = low.length + missingCost.length;
 
     return {
       revenue,
@@ -924,6 +1146,7 @@
       units,
       low: low.length,
       missingCost: missingCost.length,
+      toShip,
       attention,
       status
     };
@@ -932,69 +1155,6 @@
   function connectedCount() {
     if (!state) return 0;
     return MARKETPLACES.filter((market) => marketplaceStatus(market.id).key === 'connected').length;
-  }
-
-  function simulateSale() {
-    if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
-    const available = state.products.filter((product) => product.stock > 0);
-    if (!available.length) {
-      return {
-        ok: false,
-        error: 'Todos os produtos estão sem estoque. Cadastre um produto ou reponha o estoque.'
-      };
-    }
-
-    // Prioriza produtos em nível crítico para demonstrar o alerta na hora.
-    const critical = available.filter((product) => product.stock <= product.minStock);
-    const pool = critical.length ? critical : available;
-    const product = pool[Math.floor(Math.random() * pool.length)];
-    const channelId = MARKETPLACES.some((market) => market.id === product.channel)
-      ? product.channel
-      : DEFAULT_CHANNEL;
-    const channel = MARKETPLACES.find((market) => market.id === channelId);
-    const margin = priceMargin(product.price, totalCostOf(product), channelId);
-
-    const qty = product.stock >= 12 && Math.random() < 0.3 ? 2 : 1;
-    const stockBefore = product.stock;
-    product.stock = Math.max(0, product.stock - qty);
-    product.updatedAt = new Date().toISOString();
-
-    const total = utils.round2(product.price * qty);
-    const itemCost = utils.round2(totalCostOf(product) * qty);
-    const itemFees = utils.round2((margin.commission + margin.fixedFee) * qty);
-    const itemProfit = utils.round2(total - itemCost - itemFees);
-    const sale = {
-      id: utils.uid('s'),
-      at: new Date().toISOString(),
-      channel: channel.name,
-      channelId,
-      items: [{
-        productId: product.id,
-        sku: product.sku,
-        name: product.name,
-        qty,
-        unitPrice: product.price,
-        cost: itemCost,
-        fees: itemFees,
-        profit: itemProfit
-      }],
-      total,
-      profit: itemProfit,
-      marginPct: total > 0 ? utils.round2((itemProfit / total) * 100) : 0
-    };
-
-    recordMovement(product, stockBefore, product.stock, 'venda', sale.id, 'Venda simulada');
-    state.sales.unshift(normalizeSale(sale));
-    persist();
-
-    return {
-      ok: true,
-      sale,
-      product: { ...product },
-      pricing: margin,
-      becameLow: product.stock <= product.minStock,
-      lowStock: lowStock()
-    };
   }
 
   /* ---------------------------------------------------------
@@ -1030,7 +1190,44 @@
 
     connectedCount,
 
-    simulateSale,
+    SITUATIONS,
+
+    get ledger() {
+      return ledger;
+    },
+
+    /** Chama fn a cada mudança feita neste aparelho (não nas que vieram do banco). */
+    onChange(fn) {
+      listener = typeof fn === 'function' ? fn : null;
+    },
+
+    quietly,
+
+    /** Outra aba do ERP gravou: usa o que ela deixou salvo. */
+    reload() {
+      load({ readOnly: true });
+    },
+
+    /** O sincronizador avisa se o banco já tem o motor de estoque. */
+    setLedger(value) {
+      ledger = value === true;
+    },
+
+    isKit,
+
+    isActive,
+
+    findBySku(sku) {
+      return state ? findBySku(sku) : null;
+    },
+
+    reservations,
+
+    stockAlerts,
+
+    salesToShip,
+
+    saleNet,
 
     saveProduct(input) {
       const data = input && typeof input === 'object' ? input : {};
@@ -1038,7 +1235,13 @@
       const sku = String(data.sku == null ? '' : data.sku).trim();
       const name = String(data.name == null ? '' : data.name).trim();
       const price = Number(data.price);
-      const stock = Number(data.stock);
+      const id = typeof data.id === 'string' ? data.id : '';
+      const existing = id ? state.products.find((product) => product.id === id) : null;
+      // Sem "stock" na edição: ninguém mexeu na quantidade, então ela não muda
+      // (pode ter entrado uma venda enquanto a janela estava aberta).
+      const keepStock = data.stock === undefined && Boolean(existing);
+      const kit = data.kit === undefined ? (existing ? existing.kit : []) : normalizeKit(data.kit);
+      const stock = keepStock || kit.length ? 0 : Number(data.stock);
       const minStock = data.minStock === '' || data.minStock == null ? 0 : Number(data.minStock);
       const cost = data.cost === '' || data.cost == null ? 0 : Number(data.cost);
       const extraCost = data.extraCost === '' || data.extraCost == null ? 0 : Number(data.extraCost);
@@ -1084,8 +1287,21 @@
         errors.minStock = 'O estoque mínimo deve ser um número inteiro maior ou igual a zero.';
       }
 
-      const id = typeof data.id === 'string' ? data.id : '';
-      const existing = id ? state.products.find((product) => product.id === id) : null;
+      const situation = SITUATIONS.some((item) => item.id === data.situation)
+        ? data.situation
+        : (existing ? existing.situation : 'ativo');
+
+      kit.forEach((part) => {
+        const component = findBySku(part.sku);
+        if (!component) errors.kit = `O kit usa o SKU ${part.sku}, que não existe no catálogo.`;
+        else if (component.sku.toUpperCase() === sku.toUpperCase()) errors.kit = 'O kit não pode ter ele mesmo dentro.';
+        else if (isKit(component)) errors.kit = `${component.sku} já é um kit. Use os produtos avulsos.`;
+      });
+      if (kit.length && existing && state.products.some((other) => (
+        isKit(other) && other.id !== existing.id && other.kit.some((part) => part.sku.toUpperCase() === existing.sku.toUpperCase())
+      ))) {
+        errors.kit = 'Este produto já faz parte de outro kit, então não pode virar kit.';
+      }
 
       if (id && !existing) {
         errors.form = 'Produto não encontrado. Ele pode ter sido excluído.';
@@ -1117,14 +1333,15 @@
         : utils.round2(extraCost);
 
       if (existing) {
-        const stockBefore = existing.stock;
+        const oldSku = existing.sku.toUpperCase();
         Object.assign(existing, {
           sku,
           name,
           price: utils.round2(price),
           cost: utils.round2(cost),
           extraCost: resolvedExtraCost,
-          stock: Math.floor(stock),
+          situation,
+          kit,
           minStock: Math.floor(minStock),
           competitionPrice: resolvedCompetitionPrice,
           competitionUrl: resolvedCompetitionUrl,
@@ -1135,7 +1352,16 @@
           demo: false,
           updatedAt: now
         });
-        recordMovement(existing, stockBefore, existing.stock, 'ajuste', null, 'Edição do produto');
+        // Trocou o SKU: os kits que usam este produto acompanham.
+        if (oldSku !== sku.toUpperCase()) {
+          state.products.forEach((other) => other.kit.forEach((part) => {
+            if (part.sku.toUpperCase() === oldSku) part.sku = sku;
+          }));
+        }
+        if (!keepStock && !kit.length && stock !== existing.stock) {
+          countStock(existing, stock, 'ajuste', 'Edição do produto');
+        }
+        refreshKits();
         persist();
         return {
           ok: true,
@@ -1144,14 +1370,16 @@
         };
       }
 
-      const product = {
+      const product = normalizeProduct({
         id: utils.uid('p'),
         sku,
         name,
         price: utils.round2(price),
         cost: utils.round2(cost),
         extraCost: utils.round2(extraCost),
-        stock: Math.floor(stock),
+        stock: 0,
+        situation,
+        kit,
         minStock: Math.floor(minStock),
         competitionPrice: competitionPrice == null ? null : utils.round2(competitionPrice),
         competitionUrl,
@@ -1160,10 +1388,11 @@
         demo: false,
         createdAt: now,
         updatedAt: now
-      };
+      });
 
       state.products.unshift(product);
-      recordMovement(product, 0, product.stock, 'inicial', null, 'Cadastro do produto');
+      if (stock) countStock(product, stock, 'inicial', 'Cadastro do produto');
+      refreshKits();
       persist();
       return {
         ok: true,
@@ -1180,17 +1409,18 @@
       return true;
     },
 
+    /** Número digitado na lista = contagem. */
     updateStock(id, value, reason, note) {
+      return StoreExtensions.adjustStock(id, value, reason || 'ajuste', note || '');
+    },
+
+    /** Botões + e −: soma ou tira, sem apagar o que outro aparelho ou loja mudou no meio-tempo. */
+    stepStock(id, delta) {
       const product = state.products.find((item) => item.id === id);
       if (!product) return { ok: false, error: 'Produto não encontrado.' };
-      const stock = Number(value);
-      if (!Number.isInteger(stock) || stock < 0) {
-        return { ok: false, error: 'Informe uma quantidade inteira maior ou igual a zero.' };
-      }
+      if (isKit(product)) return { ok: false, error: 'O estoque do kit é calculado pelos itens que o compõem.' };
       const before = product.stock;
-      product.stock = stock;
-      product.updatedAt = new Date().toISOString();
-      recordMovement(product, before, stock, reason || 'ajuste', null, note || '');
+      if (delta) moveStock(product, delta, 'ajuste', null, '');
       persist();
       return { ok: true, product, before };
     },
@@ -1251,7 +1481,9 @@
           errors.push({ line: src.line || index + 2, reason: 'Preço, custo ou estoque inválidos.' });
           return;
         }
-        normalized.push({ product, hasExtraCost: src.extraCost !== undefined && src.extraCost !== null && src.extraCost !== '' });
+        const has = (key) => src[key] !== undefined && src[key] !== null && src[key] !== '';
+        const packaging = src.packaging && typeof src.packaging === 'object' ? src.packaging : {};
+        normalized.push({ product, stock, has, packaging });
       });
 
       if (!normalized.length) {
@@ -1262,44 +1494,26 @@
         };
       }
 
+      // Substituir = tirar do catálogo o que não está na planilha. O que está nela é
+      // atualizado no lugar, para não perder foto, ficha e histórico.
       if (mode === 'replace') {
-        const ids = new Set();
-        normalized = normalized.map((entry) => entry.product);
-        normalized.forEach((product) => {
-          if (ids.has(product.id)) product.id = utils.uid('p');
-          ids.add(product.id);
-        });
-        const previous = new Map(state.products.map((p) => [p.sku.toUpperCase(), p.stock]));
-        state.products = normalized;
-        normalized.forEach((product) => {
-          recordMovement(product, previous.get(product.sku.toUpperCase()) || 0, product.stock, 'importacao', null, 'Planilha (substituir)');
-        });
-        persist();
-        return {
-          ok: true,
-          mode,
-          added: normalized.length,
-          updated: 0,
-          errors
-        };
+        const keep = new Set(normalized.map((entry) => entry.product.sku.toUpperCase()));
+        state.products = state.products.filter((product) => keep.has(product.sku.toUpperCase()));
       }
 
       let added = 0;
       let updated = 0;
-      normalized.forEach(({ product, hasExtraCost }) => {
-        const existing = state.products.find((item) => item.sku.toUpperCase() === product.sku.toUpperCase());
+      normalized.forEach(({ product, stock, has, packaging }) => {
+        const existing = findBySku(product.sku);
         if (existing) {
-          const stockBefore = existing.stock;
+          // Coluna que não veio (ou célula vazia) não apaga o que o catálogo já tem.
+          ['cost', 'extraCost', 'minStock', 'competitionPrice', 'competitionUrl', 'channel'].forEach((key) => {
+            if (has(key)) existing[key] = product[key];
+          });
+          if (product.price > 0) existing.price = product.price;
           Object.assign(existing, {
             name: product.name,
-            price: product.price,
-            cost: product.cost,
-            extraCost: hasExtraCost ? product.extraCost : (Number(existing.extraCost) || 0),
-            stock: product.stock,
-            minStock: product.minStock,
-            competitionPrice: product.competitionPrice,
-            competitionUrl: product.competitionUrl,
-            channel: product.channel,
+            packaging: { ...existing.packaging, ...packaging },
             channelPrices: normalizeChannelPrices({
               ...(existing.channelPrices || {}),
               ...(product.channelPrices || {})
@@ -1307,16 +1521,19 @@
             demo: false,
             updatedAt: new Date().toISOString()
           });
-          recordMovement(existing, stockBefore, existing.stock, 'importacao', null, 'Planilha');
+          if (has('stock') && !isKit(existing) && stock !== existing.stock) countStock(existing, stock, 'importacao', 'Planilha');
           updated += 1;
         } else {
           if (state.products.some((item) => item.id === product.id)) product.id = utils.uid('p');
+          product.stock = 0;
+          product.packaging = { ...packaging };
           state.products.push(product);
-          recordMovement(product, 0, product.stock, 'importacao', null, 'Planilha');
+          if (stock) countStock(product, stock, 'importacao', 'Planilha');
           added += 1;
         }
       });
 
+      refreshKits();
       persist();
       return { ok: true, mode, added, updated, errors };
     },
@@ -1578,6 +1795,24 @@
 
     channelEntriesFor,
 
+    feeAmount,
+
+    /** Refaz a taxa de todos os produtos de uma loja (mudou a comissão). Devolve quantos mudaram. */
+    recalcFees(channelId) {
+      let changed = 0;
+      state.products.forEach((product) => {
+        const entry = product.channelPrices && product.channelPrices[channelId];
+        if (!entry || !(entry.price > 0)) return;
+        const fees = feeAmount(channelId, entry.price);
+        if (fees === entry.fees) return;
+        product.channelPrices = { ...product.channelPrices, [channelId]: { ...entry, fees } };
+        product.updatedAt = new Date().toISOString();
+        changed += 1;
+      });
+      if (changed) persist();
+      return changed;
+    },
+
     priceMargin,
 
     purchaseQuote,
@@ -1586,18 +1821,19 @@
 
     setSound(enabled) {
       state.settings.sound = Boolean(enabled);
-      persist();
+      quietly(persist); // preferência deste aparelho
     },
 
     setSheetSyncUrl(url) {
       state.settings.sheetSyncUrl = typeof url === 'string' ? url.trim().slice(0, 1000) : '';
-      persist();
+      quietly(persist);
     },
 
     /**
      * Registra uma venda real (balcão, WhatsApp, Instagram, marketplace sem API...).
-     * input: { channelId, channelName, items: [{ productId, qty, unitPrice }], discount, at, note, allowNegative }
-     * Baixa o estoque e calcula custo, taxas do canal e lucro por item.
+     * input: { channelId, channelName, items: [{ productId, qty, unitPrice }], discount, at, note,
+     *          externalId (nº do pedido na loja), cash ('previsto' | 'realizado'), allowNegative }
+     * Baixa o estoque (do kit, baixa os componentes) e calcula custo, taxas do canal e lucro por item.
      */
     registerSale(input) {
       if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
@@ -1609,9 +1845,16 @@
       const known = SALES_CHANNELS.find((c) => c.id === channelId);
       const channelName = String(data.channelName || (known ? known.name : 'Loja física')).trim().slice(0, 40) || 'Loja física';
       const isMarket = MARKETPLACES.some((m) => m.id === channelId);
+      const externalId = isMarket ? String(data.externalId || '').replace(/[\s#]/g, '').slice(0, 80) : '';
+      if (externalId) {
+        const same = state.sales.find((s) => s.channelId === channelId && s.externalId === externalId);
+        if (same) {
+          return { ok: false, error: `O pedido ${externalId} já está no ERP (${utils.formatDateTime(same.at)}).` };
+        }
+      }
 
       const lines = [];
-      const shortages = [];
+      const demand = new Map();
       for (const raw of rawItems) {
         const product = state.products.find((p) => p.id === raw.productId);
         const qty = Math.floor(Number(raw.qty));
@@ -1619,10 +1862,14 @@
         if (!product) return { ok: false, error: 'Produto não encontrado no catálogo.' };
         if (!Number.isInteger(qty) || qty <= 0) return { ok: false, error: `Quantidade inválida para ${product.name}.` };
         if (!Number.isFinite(unitPrice) || unitPrice < 0) return { ok: false, error: `Preço inválido para ${product.name}.` };
-        const already = lines.filter((l) => l.product.id === product.id).reduce((s, l) => s + l.qty, 0);
-        if (product.stock < already + qty) shortages.push(`${product.sku} (tem ${product.stock}, pediu ${already + qty})`);
+        stockParts(product, qty).forEach((part) => {
+          demand.set(part.product, (demand.get(part.product) || 0) + part.qty);
+        });
         lines.push({ product, qty, unitPrice });
       }
+      const shortages = [...demand]
+        .filter(([product, qty]) => product.stock < qty)
+        .map(([product, qty]) => `${product.sku} (tem ${Math.max(0, product.stock)}, precisa de ${qty})`);
       if (shortages.length && data.allowNegative !== true) {
         return { ok: false, needsConfirm: true, error: `Estoque insuficiente: ${shortages.join(', ')}.` };
       }
@@ -1653,12 +1900,7 @@
 
       const now = new Date().toISOString();
       const saleId = utils.uid('s');
-      lines.forEach((l) => {
-        const before = l.product.stock;
-        l.product.stock = Math.max(0, l.product.stock - l.qty);
-        l.product.updatedAt = now;
-        recordMovement(l.product, before, l.product.stock, 'venda', saleId, channelName);
-      });
+      lines.forEach((l) => moveStock(l.product, -l.qty, 'venda', saleId, channelName));
       const customer = data.customerId
         ? state.customers.find((c) => c.id === data.customerId)
         : (data.customerName ? StoreExtensions.ensureCustomer(data.customerName) : null);
@@ -1679,37 +1921,70 @@
         total,
         profit,
         status: 'paid',
+        externalId: externalId || null,
+        stockApplied: true,
+        fulfillment: data.fulfillment || 'novo',
         note: data.note
       });
       state.sales.unshift(sale);
       state.sales.sort((a, b) => new Date(b.at) - new Date(a.at));
+
+      // Loja paga já com a taxa descontada; venda direta entra pelo valor cheio.
+      const received = isMarket ? saleNet(sale) : sale.total;
+      if (['previsto', 'realizado'].includes(data.cash) && received > 0) {
+        const payday = new Date(sale.at);
+        if (isMarket && data.cash === 'previsto') payday.setDate(payday.getDate() + PAYOUT_DAYS);
+        state.cashEntries.push(normalizeCashEntry({
+          id: cashIdOf(sale.id),
+          direction: 'in',
+          status: data.cash,
+          amount: received,
+          description: `Venda ${sale.channel}${sale.customerName ? ` — ${sale.customerName}` : ''}`,
+          channel: known ? channelId : null,
+          category: 'Venda',
+          entryDate: utils.dateKey(payday),
+          note: sale.items.map((i) => `${i.qty}× ${i.sku}`).join(', ').slice(0, 300),
+          createdAt: now,
+          updatedAt: now
+        }));
+        sortCashEntries(state.cashEntries);
+      }
       persist();
       return { ok: true, sale, lowStock: lowStock(), shortages };
     },
 
-    /** Cancela uma venda lançada no ERP e devolve os itens ao estoque. */
-    cancelSale(id) {
+    /** Pedido que a própria loja controla: ela avisa se for cancelado. */
+    isStoreOrder(sale) {
+      return Boolean(sale && sale.channelId && sale.externalId && String(sale.id).startsWith(`${sale.channelId}_`));
+    },
+
+    /** Venda cancelada depois de enviada: a peça ainda não voltou para o estoque. */
+    isReturning(sale) {
+      return Boolean(sale && sale.status === 'cancelled' && sale.stockApplied && !sale.demo);
+    },
+
+    /** Cancela uma venda e, se a peça voltou (restock), devolve os itens ao estoque. */
+    cancelSale(id, options) {
       if (!state) return { ok: false, error: 'Os dados ainda não foram carregados.' };
+      const restock = !options || options.restock !== false;
       const sale = state.sales.find((s) => s.id === id);
       if (!sale) return { ok: false, error: 'Venda não encontrada.' };
       if (sale.status === 'cancelled') return { ok: false, error: 'Esta venda já está cancelada.' };
-      if (String(sale.id).startsWith('ml_')) {
-        return { ok: false, error: 'Vendas do Mercado Livre são canceladas automaticamente quando o pedido é cancelado lá.' };
+      if (Store.isStoreOrder(sale) && marketplaceStatus(sale.channelId).key === 'connected') {
+        return { ok: false, error: `Cancele no ${sale.channel}. O ERP recebe o aviso e devolve ao estoque sozinho.` };
       }
-      const now = new Date().toISOString();
-      sale.items.forEach((item) => {
-        const product = state.products.find((p) => p.id === item.productId)
-          || state.products.find((p) => p.sku.toUpperCase() === String(item.sku || '').toUpperCase());
-        if (product) {
-          const before = product.stock;
-          product.stock += item.qty;
-          product.updatedAt = now;
-          recordMovement(product, before, product.stock, 'cancelamento', sale.id, '');
-        }
-      });
+      if (restock) {
+        sale.items.forEach((item) => {
+          const product = state.products.find((p) => p.id === item.productId) || findBySku(item.sku);
+          if (product) moveStock(product, item.qty, 'cancelamento', sale.id, '');
+        });
+        sale.stockApplied = false;
+      }
       sale.status = 'cancelled';
+      const cashAt = state.cashEntries.findIndex((entry) => entry.id === cashIdOf(sale.id));
+      const cash = cashAt >= 0 ? state.cashEntries.splice(cashAt, 1)[0] : null;
       persist();
-      return { ok: true, sale };
+      return { ok: true, sale, cash };
     },
 
     // Substitui o catálogo pelo que veio do banco, preservando id, custo extra e datas.
@@ -1728,14 +2003,51 @@
         list.push(product);
       });
       state.products = list;
+      refreshKits();
       persist();
       return { ok: true, count: list.length };
     },
 
-    replaceSales(items) {
+    /**
+     * Acerta as quantidades com o que o banco respondeu, somando o que este aparelho
+     * ainda não conseguiu enviar (isSent diz se a movimentação já subiu).
+     */
+    applyServerStock(rows, isSent) {
+      if (!state) return false;
+      const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [row.id, row]));
+      const waiting = state.movements.filter((m) => m.apply !== false && !isSent(m.id)).reverse(); // mais antiga primeiro
+      const before = state.products.map((product) => product.stock).join();
+      state.products.forEach((product) => {
+        const row = byId.get(product.id);
+        if (!row || isKit(product)) return;
+        product.stock = waiting
+          .filter((m) => m.productId === product.id)
+          .reduce((stock, m) => (m.setTo != null ? m.setTo : stock + m.delta), Math.trunc(Number(row.stock)) || 0);
+      });
+      refreshKits();
+      if (before === state.products.map((product) => product.stock).join()) return false;
+      persist();
+      return true;
+    },
+
+    /** Foto e ficha têm caminho próprio no banco; aqui só refletem o que foi salvo lá. */
+    setProductSheet(id, data) {
+      const product = state && state.products.find((item) => item.id === id);
+      if (!product) return null;
+      const next = normalizeProduct({ ...product, ...data });
+      product.photoUrl = next.photoUrl;
+      product.packaging = next.packaging;
+      persist();
+      return product;
+    },
+
+    /** hideDemo: vendas de exemplo ficam guardadas no banco, mas não contam em nada. */
+    replaceSales(items, options) {
       if (!state) return { ok: false, count: 0 };
       const seen = new Set();
+      const real = (Array.isArray(items) ? items : []).some((sale) => sale && sale.demo !== true);
       state.sales = (Array.isArray(items) ? items : [])
+        .filter((sale) => !(options && options.hideDemo && real && sale && sale.demo === true))
         .map(normalizeSale)
         .filter(Boolean)
         .filter((sale) => {
@@ -1760,6 +2072,9 @@
         config.credentials = normalizeCredentials({ ...config.credentials, account: row.account || '' });
         config.lastSync = validIso(row.last_sync);
         config.lastError = row.last_error ? String(row.last_error).slice(0, 300) : '';
+        config.autoStock = row.auto_stock === true;
+        config.stockReserve = Math.max(0, Math.floor(Number(row.stock_reserve) || 0));
+        config.stockCap = row.stock_cap == null ? null : Math.max(0, Math.floor(Number(row.stock_cap) || 0));
         config.updatedAt = validIso(row.updated_at) || config.updatedAt;
         changed += 1;
       });
@@ -1781,6 +2096,11 @@
 
       config.credentials = merged;
       config.fees = fees;
+      if (input.autoStock !== undefined) config.autoStock = input.autoStock === true;
+      if (input.stockReserve !== undefined) config.stockReserve = Math.max(0, Math.floor(Number(input.stockReserve) || 0));
+      if (input.stockCap !== undefined) {
+        config.stockCap = input.stockCap == null || input.stockCap === '' ? null : Math.max(0, Math.floor(Number(input.stockCap) || 0));
+      }
 
       config.updatedAt = new Date().toISOString();
       persist();
@@ -1889,6 +2209,7 @@
         .filter(Boolean)
         .sort((a, b) => new Date(b.at) - new Date(a.at));
 
+      const current = new Map((state ? state.products : []).map((product) => [product.id, product.stock]));
       state = normalizeCollections({
         schemaVersion: SCHEMA_VERSION,
         createdAt: validIso(data.createdAt) || new Date().toISOString(),
@@ -1901,6 +2222,16 @@
         settings: normalizeSettings(data.settings)
       }, data);
 
+      // As quantidades do backup valem como contagem de hoje.
+      if (ledger) {
+        state.products.filter((product) => !isKit(product)).forEach((product) => {
+          const before = current.get(product.id) || 0;
+          if (before !== product.stock) {
+            recordMovement(product, before, product.stock, 'importacao', null, 'Backup restaurado', product.stock);
+          }
+        });
+      }
+      refreshKits();
       persist();
 
       return {
@@ -1926,7 +2257,7 @@
     inicial: 'Estoque inicial',
     perda: 'Perda / avaria',
     devolucao: 'Devolução de cliente',
-    mercadolivre: 'Mercado Livre'
+    ...Object.fromEntries(MARKETPLACES.map((market) => [market.id, `Venda ${market.name}`]))
   };
   const FULFILLMENT = [
     { id: 'novo', label: 'Novo' },
@@ -1952,11 +2283,14 @@
   function normalizeMovement(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const delta = Number(raw.delta);
-    if (!Number.isInteger(delta) || delta === 0) return null;
-    const before = Number(raw.before);
-    const after = Number(raw.after);
+    const setTo = raw.setTo == null || !Number.isInteger(Number(raw.setTo)) ? null : Number(raw.setTo);
+    // Contagem que bateu com o que já tinha (diferença zero) também fica no histórico.
+    if (!Number.isInteger(delta) || (delta === 0 && setTo == null)) return null;
+    const before = raw.before == null ? NaN : Number(raw.before);
+    const after = raw.after == null ? NaN : Number(raw.after);
     return {
-      id: safeId(raw.id, 'm'),
+      // O id que veio do banco nunca pode mudar: seria enviado de novo, como se fosse outra baixa.
+      id: typeof raw.id === 'string' && raw.id && raw.id.length <= 160 ? raw.id : utils.uid('m'),
       at: validIso(raw.at) || new Date().toISOString(),
       productId: typeof raw.productId === 'string' ? raw.productId : null,
       sku: text(raw.sku, 40),
@@ -1966,7 +2300,10 @@
       after: Number.isFinite(after) ? after : null,
       reason: MOVEMENT_REASONS[raw.reason] ? raw.reason : 'ajuste',
       ref: raw.ref ? text(raw.ref, 80) : null,
-      note: text(raw.note, 200)
+      note: text(raw.note, 200),
+      // true: o banco faz a conta com esta linha · false: só anota · null: feita antes da versão 3, o banco decide
+      apply: raw.apply == null ? null : raw.apply === true,
+      setTo
     };
   }
 
@@ -2063,11 +2400,15 @@
     return target;
   }
 
-  /** Registra uma movimentação de estoque (kardex). Não persiste: quem chama persiste. */
-  function recordMovement(product, before, after, reason, ref, note) {
+  /**
+   * Registra uma movimentação de estoque (kardex). Não persiste: quem chama persiste.
+   * counted: quantidade contada na prateleira (o banco grava esse número, não a diferença).
+   */
+  function recordMovement(product, before, after, reason, ref, note, counted) {
     if (!state || !product) return null;
     const delta = Number(after) - Number(before);
-    if (!Number.isInteger(delta) || delta === 0) return null;
+    const setTo = ledger && counted != null ? counted : null;
+    if (!Number.isInteger(delta) || (delta === 0 && setTo == null)) return null;
     if (!Array.isArray(state.movements)) state.movements = [];
     const movement = normalizeMovement({
       at: new Date().toISOString(),
@@ -2079,7 +2420,9 @@
       after,
       reason,
       ref,
-      note
+      note,
+      apply: ledger ? true : null,
+      setTo
     });
     state.movements.unshift(movement);
     if (state.movements.length > MAX_MOVEMENTS) state.movements.length = MAX_MOVEMENTS;
@@ -2115,6 +2458,7 @@
     MOVEMENT_REASONS,
     FULFILLMENT,
     PURCHASE_STATUS,
+    MAX_MOVEMENTS,
 
     /* ---------- kardex ---------- */
 
@@ -2124,21 +2468,32 @@
       return limit ? list.slice(0, limit) : list;
     },
 
-    /** Ajuste com motivo (inventário, perda, devolução...). */
+    /** Ajuste com motivo. Perda e devolução são diferença; o resto é contagem ("tem N"). */
     adjustStock(id, newStock, reason, note) {
       const product = state && state.products.find((p) => p.id === id);
       if (!product) return { ok: false, error: 'Produto não encontrado.' };
+      if (isKit(product)) {
+        return { ok: false, error: 'O estoque do kit é calculado pelos itens que o compõem. Ajuste os itens.' };
+      }
       const stock = Number(newStock);
       if (!Number.isInteger(stock) || stock < 0) {
         return { ok: false, error: 'Informe uma quantidade inteira maior ou igual a zero.' };
       }
-      const before = product.stock;
-      if (stock === before) return { ok: true, product, before, unchanged: true };
-      product.stock = stock;
-      product.updatedAt = new Date().toISOString();
-      recordMovement(product, before, stock, MOVEMENT_REASONS[reason] ? reason : 'ajuste', null, note);
-      persist();
-      return { ok: true, product, before };
+      return setStock(product, stock, reason, note);
+    },
+
+    /**
+     * Contagem da prateleira. O que já foi vendido e ainda não saiu está lá, mas não está à venda:
+     * contou 34 com 2 esperando envio → 32 à venda. Contou menos do que vendeu → fica negativo (falta comprar).
+     */
+    countShelf(id, counted, reason, note) {
+      const product = state && state.products.find((p) => p.id === id);
+      if (!product || isKit(product)) return Store.adjustStock(id, counted, reason, note);
+      if (!Number.isInteger(counted) || counted < 0) {
+        return { ok: false, error: 'Informe uma quantidade inteira maior ou igual a zero.' };
+      }
+      const waiting = reservations().get(product.sku.toUpperCase()) || 0;
+      return setStock(product, ledger ? counted - waiting : Math.max(0, counted - waiting), reason, note);
     },
 
     replaceMovements(items) {
@@ -2182,11 +2537,18 @@
       const map = new Map();
       state.sales.filter((s) => set.has(s.id) && s.status !== 'cancelled').forEach((sale) => {
         sale.items.forEach((item) => {
-          const key = (item.sku || item.name).toUpperCase();
-          const row = map.get(key) || { sku: item.sku, name: item.name, qty: 0, orders: [] };
-          row.qty += item.qty;
-          row.orders.push(sale.externalId || sale.id);
-          map.set(key, row);
+          const product = findBySku(item.sku);
+          // Kit sai da prateleira em peças soltas.
+          const pieces = product && isKit(product)
+            ? stockParts(product, item.qty).map((part) => ({ sku: part.product.sku, name: part.product.name, qty: part.qty }))
+            : [item];
+          pieces.forEach((piece) => {
+            const key = (piece.sku || piece.name).toUpperCase();
+            const row = map.get(key) || { sku: piece.sku, name: piece.name, qty: 0, orders: [] };
+            row.qty += piece.qty;
+            row.orders.push(sale.externalId || sale.id);
+            map.set(key, row);
+          });
         });
       });
       return [...map.values()].sort((a, b) => String(a.sku).localeCompare(String(b.sku)));
@@ -2365,15 +2727,12 @@
         }
         const before = product.stock;
         const oldCost = Number(product.cost) || 0;
-        const newStock = before + item.qty;
         product.cost = before > 0 && oldCost > 0
-          ? utils.round2((before * oldCost + item.qty * landedUnit) / newStock)
+          ? utils.round2((before * oldCost + item.qty * landedUnit) / (before + item.qty))
           : landedUnit;
-        product.stock = newStock;
-        product.updatedAt = now;
         item.productId = product.id;
         item.sku = product.sku;
-        recordMovement(product, before, newStock, 'compra', purchase.number || purchase.id,
+        moveStock(product, item.qty, 'compra', purchase.number || purchase.id,
           purchase.supplierName ? `Fornecedor: ${purchase.supplierName}` : '');
         updated.push({ sku: product.sku, qty: item.qty, cost: product.cost, oldCost });
       });

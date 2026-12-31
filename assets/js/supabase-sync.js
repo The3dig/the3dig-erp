@@ -6,12 +6,18 @@
  *    No envio, só vão as linhas novas/alteradas; linhas que sumiram do
  *    aparelho são apagadas no banco (exclusões propagam).
  *  - Ao puxar, o banco é a fonte da verdade e as impressões são refeitas.
+ *  - Estoque (banco na versão 5 em diante): o produto sobe SEM a quantidade. O que sobe
+ *    é a movimentação ("-1", "contei 5") e quem faz a conta é o banco.
+ *  - Envio e leitura nunca rodam juntos. Se algo mudar aqui durante uma leitura, ela é
+ *    descartada e refeita depois do envio.
  */
 (function () {
   'use strict';
 
   const HASHES_KEY = 'the3dig.sync.hashes.v2';
   const PENDING_KEY = 'the3dig.sync.pending';
+  const LEVEL_KEY = 'the3dig.sync.level';
+  const ENGINE_LEVEL = 5; // versão do banco que tem o motor de estoque
   const BUCKET = 'cash-receipts';
   const STORAGE_PREFIX = 'storage:';
   // Proteção: se um envio for apagar muita coisa de uma vez, algo está errado
@@ -60,12 +66,13 @@
     return text ? JSON.parse(text) : null;
   }
 
-  async function fetchAll(table, order) {
+  async function fetchAll(table, order, options) {
+    const { columns = '*', limit = Infinity } = options || {};
     const pageSize = 1000;
     let from = 0;
     const out = [];
-    for (;;) {
-      const rows = await request(`${table}?select=*&order=${order}`, {
+    while (out.length < limit) {
+      const rows = await request(`${table}?select=${columns}&order=${order}`, {
         method: 'GET',
         headers: { Range: `${from}-${from + pageSize - 1}`, 'Range-Unit': 'items' }
       });
@@ -109,6 +116,38 @@
     return out;
   }
 
+  /* --------------------------- versão do banco --------------------------- */
+
+  let level = 0;
+  try { level = Number(window.localStorage.getItem(LEVEL_KEY)) || 0; } catch (error) { /* ignore */ }
+
+  function hasEngine() { return level >= ENGINE_LEVEL; }
+
+  /** Pergunta a versão do banco. Na virada, refaz as impressões no formato novo para não reenviar tudo. */
+  async function readLevel() {
+    let rows;
+    try {
+      rows = await request('sync_meta?select=schema_version&id=eq.the3dig', { method: 'GET' });
+    } catch (error) {
+      if (isMissingTable(error)) return;
+      throw error;
+    }
+    const next = Number(rows && rows[0] && rows[0].schema_version) || 0;
+    if (!next || next === level) return;
+
+    const known = readHashes() || {};
+    const names = Object.keys(TABLES).filter((name) => known[name]);
+    const same = names.map((name) => TABLES[name].local().filter((row) => known[name][row.id] === fingerprint(row)).map((row) => row.id));
+    level = next;
+    Store().setLedger(hasEngine());
+    names.forEach((name, i) => {
+      const fresh = hashesFor(TABLES[name].local());
+      same[i].forEach((id) => { known[name][id] = fresh[id]; });
+    });
+    if (names.length) writeHashes(known);
+    try { window.localStorage.setItem(LEVEL_KEY, String(level)); } catch (error) { /* ignore */ }
+  }
+
   function hasPendingPush() {
     try { return window.localStorage.getItem(PENDING_KEY) === '1'; } catch (error) { return false; }
   }
@@ -122,15 +161,22 @@
 
   /* ------------------------- mapeamento ------------------------- */
 
+  // Foto e ficha não vão aqui: são gravadas na hora, em product-details.js.
+  const PRODUCT_COLUMNS = 'id,sku,name,cost,extra_cost,price,stock,min_stock,competition_price,competition_url,'
+    + 'channel,channel_prices,situation,kit,photo_url,packaging,demo,created_at,updated_at';
+
   function productRow(product) {
+    const tagged = product.situation && product.situation !== 'ativo' && !hasEngine();
     return {
       id: product.id,
       sku: product.sku,
-      name: product.name,
+      name: tagged ? `[${product.situation.toUpperCase()}] ${product.name}` : product.name,
       cost: Number(product.cost || 0),
       extra_cost: Number(product.extraCost || 0),
       price: Number(product.price || 0),
-      stock: Number(product.stock || 0),
+      ...(hasEngine()
+        ? { situation: product.situation || 'ativo', kit: product.kit || [] }
+        : { stock: Math.max(0, Number(product.stock || 0)) }),
       min_stock: Number(product.minStock || 0),
       competition_price: product.competitionPrice == null ? null : Number(product.competitionPrice),
       competition_url: product.competitionUrl || '',
@@ -155,6 +201,10 @@
       competitionUrl: row.competition_url || '',
       channel: row.channel || 'mercadolivre',
       channelPrices: row.channel_prices && typeof row.channel_prices === 'object' ? row.channel_prices : {},
+      situation: row.situation,
+      kit: row.kit,
+      photoUrl: row.photo_url || '',
+      packaging: row.packaging,
       demo: row.demo === true,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -214,6 +264,7 @@
       tracking: sale.tracking || null,
       customer_id: sale.customerId || null,
       customer_name: sale.customerName || null,
+      ...(hasEngine() ? { stock_applied: sale.stockApplied === true } : {}),
       demo: sale.demo === true
     };
   }
@@ -233,6 +284,8 @@
       note: row.note || '',
       fulfillment: row.fulfillment,
       fulfillmentAt: row.fulfillment_at,
+      shipBy: row.ship_by,
+      stockApplied: row.stock_applied === true,
       tracking: row.tracking || '',
       customerId: row.customer_id,
       customerName: row.customer_name || '',
@@ -246,7 +299,12 @@
       id,
       enabled: cfg.enabled === true,
       commission_pct: Number((cfg.fees && cfg.fees.commissionPct) || 0),
-      fixed_fee: Number((cfg.fees && cfg.fees.fixedFee) || 0)
+      fixed_fee: Number((cfg.fees && cfg.fees.fixedFee) || 0),
+      ...(hasEngine() ? {
+        auto_stock: cfg.autoStock === true,
+        stock_reserve: Number(cfg.stockReserve) || 0,
+        stock_cap: cfg.stockCap == null ? null : Number(cfg.stockCap)
+      } : {})
     };
   }
 
@@ -286,62 +344,80 @@
     row.moved_at = row.at; delete row.at;
     row.qty_before = row.before; delete row.before;
     row.qty_after = row.after; delete row.after;
+    if (hasEngine()) {
+      row.apply = m.apply == null ? null : m.apply;
+      row.set_to = m.setTo == null ? null : m.setTo;
+    }
     return row;
   };
-  const movementFromRow = (r) => MAPS.stock_movements.fromRow({ ...r, at: r.moved_at, before: r.qty_before, after: r.qty_after });
+  const movementFromRow = (r) => ({
+    ...MAPS.stock_movements.fromRow({ ...r, at: r.moved_at, before: r.qty_before, after: r.qty_after }),
+    apply: r.apply,
+    setTo: r.set_to
+  });
 
+  /*
+   * A ordem importa no envio: o produto existe antes da movimentação dele, e a venda antes da
+   * baixa dela (o banco só aplica a baixa se a venda entrou).
+   */
   const TABLES = {
     products: {
+      order: 'sku.asc',
+      columns: () => (hasEngine() ? PRODUCT_COLUMNS : '*'),
       local: () => Store().state.products.map(productRow),
-      conflict: 'id'
+      replace: (rows) => Store().replaceProducts(rows.map(productFromRow)),
+      label: (row) => `Produto ${row.sku}`
     },
     cash_entries: {
+      order: 'entry_date.desc',
       local: () => (Store().state.cashEntries || []).map(cashRow),
-      conflict: 'id'
+      replace: (rows) => Store().replaceCashEntries(rows.map(cashFromRow)),
+      label: (row) => `Lançamento do caixa "${row.description}"`
     },
     sales: {
+      order: 'sale_at.desc',
       local: () => Store().state.sales.map(saleRow),
-      conflict: 'id'
+      replace: (rows) => Store().replaceSales(rows.map(saleFromRow), { hideDemo: true }),
+      label: (row) => `Venda ${row.external_id || row.channel || row.id}`
     },
     marketplaces: {
+      order: 'id.asc',
       local: () => Object.entries(Store().state.marketplaces).map(([id, cfg]) => marketplaceRow(id, cfg)),
-      conflict: 'id',
+      replace: (rows) => Store().applyRemoteMarketplaces(rows),
+      label: (row) => `Loja ${row.id}`,
       noDelete: true
     },
-    // Kardex é só de inclusão: o aparelho guarda as mais recentes, o banco guarda tudo.
+    // Histórico de estoque: só inclui. O banco guarda tudo; o aparelho, as mais recentes.
     stock_movements: {
-      local: () => (Store().state.movements || []).map(movementToRow),
-      fromRow: movementFromRow,
-      replace: (items) => Store().replaceMovements(items),
       order: 'moved_at.desc',
-      conflict: 'id',
-      // Histórico não pode ser alterado: insere ignorando o que já existe (não exige UPDATE).
+      limit: 1000,
+      local: () => (Store().state.movements || []).map(movementToRow),
+      label: (row) => `Movimentação de ${row.sku}`,
+      appendOnly: true,
+      // Insere ignorando o que já existe (não exige permissão de alterar).
       prefer: 'resolution=ignore-duplicates,return=minimal',
       noDelete: true,
       optional: true
     },
     customers: {
-      local: () => (Store().state.customers || []).map(MAPS.customers.toRow),
-      fromRow: MAPS.customers.fromRow,
-      replace: (items) => Store().replaceCustomers(items),
       order: 'name.asc',
-      conflict: 'id',
+      local: () => (Store().state.customers || []).map(MAPS.customers.toRow),
+      replace: (rows) => Store().replaceCustomers(rows.map(MAPS.customers.fromRow)),
+      label: (row) => `Cliente ${row.name}`,
       optional: true
     },
     suppliers: {
-      local: () => (Store().state.suppliers || []).map(MAPS.suppliers.toRow),
-      fromRow: MAPS.suppliers.fromRow,
-      replace: (items) => Store().replaceSuppliers(items),
       order: 'name.asc',
-      conflict: 'id',
+      local: () => (Store().state.suppliers || []).map(MAPS.suppliers.toRow),
+      replace: (rows) => Store().replaceSuppliers(rows.map(MAPS.suppliers.fromRow)),
+      label: (row) => `Fornecedor ${row.name}`,
       optional: true
     },
     purchases: {
-      local: () => (Store().state.purchases || []).map(MAPS.purchases.toRow),
-      fromRow: MAPS.purchases.fromRow,
-      replace: (items) => Store().replacePurchases(items),
       order: 'created_at.desc',
-      conflict: 'id',
+      local: () => (Store().state.purchases || []).map(MAPS.purchases.toRow),
+      replace: (rows) => Store().replacePurchases(rows.map(MAPS.purchases.fromRow)),
+      label: (row) => `Compra ${row.number || row.id}`,
       optional: true
     }
   };
@@ -351,23 +427,44 @@
     return error && (error.status === 404 || /PGRST205|42P01/.test(String(error.message)));
   }
 
+  // O banco recusou o conteúdo da linha (ex.: SKU repetido). Repetir não adianta.
+  function isRefused(error) {
+    return error && [400, 409, 422].includes(error.status);
+  }
+
   /* --------------------------- envio --------------------------- */
 
   async function pushTable(name, known) {
     const spec = TABLES[name];
     const rows = spec.local();
     const before = known || {};
-    const changed = rows.filter((row) => before[row.id] !== fingerprint(row));
+    const changed = rows.filter((row) => (spec.appendOnly ? !before[row.id] : before[row.id] !== fingerprint(row)));
+    const rejected = [];
 
     // Aparelho que nunca sincronizou nesta versão: casa produtos pelo SKU
     // (versões antigas trocavam o id local a cada leitura).
-    const conflict = !known && name === 'products' ? 'sku' : spec.conflict;
+    const conflict = !known && name === 'products' ? 'sku' : 'id';
+    const send = (list) => request(`${name}?on_conflict=${conflict}`, {
+      method: 'POST',
+      headers: { Prefer: spec.prefer || 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(list)
+    });
     if (changed.length) {
-      await request(`${name}?on_conflict=${conflict}`, {
-        method: 'POST',
-        headers: { Prefer: spec.prefer || 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(changed)
-      });
+      try {
+        await send(changed);
+      } catch (error) {
+        if (!isRefused(error)) throw error;
+        // Uma linha com problema não pode segurar as outras: vai uma por uma.
+        for (const row of changed) {
+          try {
+            await send([row]);
+          } catch (rowError) {
+            if (!isRefused(rowError)) throw rowError;
+            console.warn(`[sync] ${name} ${row.id} recusado: ${rowError.message}`);
+            rejected.push({ table: name, id: row.id, label: spec.label(row), error: rowError.message });
+          }
+        }
+      }
     }
 
     let deleted = 0;
@@ -386,13 +483,16 @@
         deleted = gone.length;
       }
     }
-    return { sent: changed.length, deleted, hashes: hashesFor(rows) };
+    return { sent: changed.length - rejected.length, deleted, rejected, hashes: hashesFor(rows) };
   }
 
   // Primeiro envio de um aparelho (sem impressões): só insere/atualiza, nunca apaga.
   async function pushAll() {
     const hashes = readHashes() || {};
-    const result = {};
+    const sent = {};
+    const rejected = [];
+    let total = 0;
+    let deleted = 0;
     for (const name of Object.keys(TABLES)) {
       let out;
       try {
@@ -402,87 +502,124 @@
         throw error;
       }
       hashes[name] = out.hashes;
-      result[name] = out.sent;
-      result[`${name}Deleted`] = out.deleted;
+      writeHashes(hashes); // a cada tabela: se a internet cair no meio, o que já foi não vai de novo
+      sent[name] = out.sent;
+      total += out.sent + out.deleted;
+      deleted += out.deleted;
+      rejected.push(...out.rejected);
     }
-    writeHashes(hashes);
-    await request('sync_meta?on_conflict=id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString() }])
-    }).catch(() => {});
+    if (total) {
+      await request('sync_meta?on_conflict=id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ id: 'the3dig', last_push: new Date().toISOString() }])
+      }).catch(() => {});
+    }
+    // O banco refez a conta: mostra o número dele já, sem esperar a próxima leitura.
+    let stockChanged = false;
+    if (hasEngine() && sent.stock_movements) {
+      const rows = await request('products?select=id,stock', { method: 'GET' }).catch(() => null);
+      if (rows) {
+        const store = Store();
+        stockChanged = store.quietly(() => store.applyServerStock(rows, (id) => Boolean(hashes.stock_movements[id])));
+      }
+    }
     return {
-      products: result.products,
-      sales: result.sales,
-      cash: result.cash_entries,
-      marketplaces: result.marketplaces,
-      deleted: (result.productsDeleted || 0) + (result.cash_entriesDeleted || 0) + (result.salesDeleted || 0)
+      stockChanged,
+      products: sent.products,
+      sales: sent.sales,
+      cash: sent.cash_entries,
+      marketplaces: sent.marketplaces,
+      deleted,
+      rejected
     };
   }
 
   /* --------------------------- leitura --------------------------- */
 
-  async function pullAll() {
-    const [productRows, cashRows, saleRows, marketRows] = await Promise.all([
-      fetchAll('products', 'sku.asc'),
-      fetchAll('cash_entries', 'entry_date.desc'),
-      fetchAll('sales', 'sale_at.desc'),
-      fetchAll('marketplaces', 'id.asc')
-    ]);
+  /** Lê as tabelas (todas ou só as pedidas) sem mexer em nada do aparelho. */
+  async function readTables(only) {
+    const names = Object.keys(TABLES).filter((name) => !only || only.has(name));
+    const data = {};
+    await Promise.all(names.map(async (name) => {
+      const spec = TABLES[name];
+      try {
+        data[name] = await fetchAll(name, spec.order, {
+          columns: spec.columns ? spec.columns() : '*',
+          limit: spec.limit
+        });
+      } catch (error) {
+        if (!(spec.optional && isMissingTable(error))) throw error;
+      }
+    }));
+    return data;
+  }
 
-    const hashes = readHashes() || {};
-    const firstSync = !readHashes();
+  // Retrato do que aparece na tela, para saber se precisa redesenhar (a hora da gravação não conta).
+  const snapshot = (state) => JSON.stringify(state, (key, value) => (key === 'updatedAt' ? undefined : value));
+  const orderKey = (sale) => (sale.externalId ? `${sale.channelId}|${sale.externalId}` : sale.id);
+
+  /** Grava no aparelho o que veio do banco e conta o que mudou. */
+  function applyTables(data) {
     const store = Store();
+    const known = readHashes();
+    const hashes = known || {};
+    const before = snapshot(store.state);
+    const salesBefore = new Map(store.state.sales.map((sale) => [orderKey(sale), sale.status]));
 
     // Banco com qualquer dado é a fonte da verdade (aparelho novo não envia dados de demonstração).
     // Banco totalmente vazio na primeira sync: preserva o local, que será enviado no próximo push.
-    const remoteHasData = productRows.length > 0 || cashRows.length > 0 || saleRows.length > 0;
-    const authoritative = remoteHasData || !firstSync;
-    if (authoritative) {
-      store.replaceProducts(productRows.map(productFromRow));
-      hashes.products = hashesFor(TABLES.products.local());
-    }
-    if (authoritative) {
-      store.replaceCashEntries(cashRows.map(cashFromRow));
-      hashes.cash_entries = hashesFor(TABLES.cash_entries.local());
-    }
-    if (authoritative) {
-      store.replaceSales(saleRows.map(saleFromRow));
-      hashes.sales = hashesFor(TABLES.sales.local());
-    }
-    if (marketRows.length) {
-      store.applyRemoteMarketplaces(marketRows);
-      hashes.marketplaces = hashesFor(TABLES.marketplaces.local());
-    }
-    // Tabelas novas (kardex, clientes, fornecedores, compras).
-    for (const name of Object.keys(TABLES).filter((n) => TABLES[n].replace)) {
-      const spec = TABLES[name];
-      let rows;
-      try {
-        rows = await fetchAll(name, spec.order);
-      } catch (error) {
-        if (spec.optional && isMissingTable(error)) continue;
-        throw error;
-      }
-      if (!authoritative && !rows.length) continue;
-      if (spec.noDelete) {
-        // Junta o que veio do banco com o que ainda não subiu.
-        const remoteIds = new Set(rows.map((r) => r.id));
-        const localOnly = spec.local().filter((r) => !remoteIds.has(r.id));
-        spec.replace([...localOnly, ...rows].map(spec.fromRow));
-        hashes[name] = hashesFor(spec.local().filter((r) => remoteIds.has(r.id)));
-      } else {
-        spec.replace(rows.map(spec.fromRow));
-        hashes[name] = hashesFor(spec.local());
-      }
-    }
+    const hasData = ['products', 'cash_entries', 'sales'].some((name) => data[name] && data[name].length);
+    const authoritative = Boolean(known) || hasData;
+
+    store.quietly(() => {
+      Object.keys(TABLES).filter((name) => data[name]).forEach((name) => {
+        const spec = TABLES[name];
+        const rows = data[name];
+        if (!rows.length && (!authoritative || name === 'marketplaces')) return;
+        if (spec.appendOnly) {
+          // Junta o que veio do banco com o que ainda não subiu.
+          const done = hashes[name] || {};
+          const ids = new Set(rows.map((row) => row.id));
+          const waiting = store.state.movements.filter((m) => !ids.has(m.id) && !done[m.id]);
+          store.replaceMovements([...waiting, ...rows.map(movementFromRow)]);
+          hashes[name] = {};
+          rows.forEach((row) => { hashes[name][row.id] = 1; });
+        } else {
+          spec.replace(rows);
+          hashes[name] = hashesFor(spec.local());
+        }
+      });
+    });
     writeHashes(hashes);
-    return { products: productRows.length, cash: cashRows.length, sales: saleRows.length };
+
+    const changed = before !== snapshot(store.state);
+    const news = { newSales: [], cancelledSales: [] };
+    if (changed && known && data.sales) {
+      store.state.sales.forEach((sale) => {
+        const was = salesBefore.get(orderKey(sale));
+        if (!was && sale.status !== 'cancelled') news.newSales.push(sale);
+        if (was && was !== 'cancelled' && sale.status === 'cancelled') news.cancelledSales.push(sale);
+      });
+    }
+    return {
+      changed,
+      ...news,
+      products: (data.products || []).length,
+      cash: (data.cash_entries || []).length,
+      sales: (data.sales || []).length
+    };
+  }
+
+  async function pullAll(only) {
+    if (!only) await readLevel();
+    return applyTables(await readTables(only));
   }
 
   // Compatibilidade com os botões manuais do ERP.
   async function pullProducts() {
-    const result = await pullAll();
+    const result = await pull();
+    if (!result.ok) throw new Error(result.error || 'Não foi possível ler o banco agora.');
     return { ok: true, added: result.products, updated: 0, errors: [] };
   }
 
@@ -493,14 +630,11 @@
 
   /* --------------------------- anexos --------------------------- */
 
-  async function uploadCashReceipt(file, entryId) {
+  /** Envia um arquivo para uma pasta do banco e devolve o endereço público (se a pasta for pública). */
+  async function uploadFile(bucket, path, file) {
     const { cfg, headers } = await authHeaders();
-    const safeName = String((file && file.name) || 'anexo')
-      .replace(/[^a-zA-Z0-9._-]+/g, '-')
-      .slice(0, 80) || 'anexo';
-    const rawPath = `cash/${entryId || 'novo'}/${Date.now()}-${safeName}`;
-    const encodedPath = rawPath.split('/').map(encodeURIComponent).join('/');
-    const response = await fetch(`${cfg.url}/storage/v1/object/${BUCKET}/${encodedPath}`, {
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+    const response = await fetch(`${cfg.url}/storage/v1/object/${bucket}/${encodedPath}`, {
       method: 'POST',
       headers: {
         ...headers,
@@ -511,8 +645,17 @@
     });
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(`Falha no envio do anexo (${response.status}): ${text || response.statusText}`);
+      throw new Error(`Falha no envio do arquivo (${response.status}): ${text || response.statusText}`);
     }
+    return `${cfg.url}/storage/v1/object/public/${bucket}/${encodedPath}`;
+  }
+
+  async function uploadCashReceipt(file, entryId) {
+    const safeName = String((file && file.name) || 'anexo')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .slice(0, 80) || 'anexo';
+    const rawPath = `cash/${entryId || 'novo'}/${Date.now()}-${safeName}`;
+    await uploadFile(BUCKET, rawPath, file);
     return { url: `${STORAGE_PREFIX}${rawPath}`, name: String((file && file.name) || safeName), path: rawPath };
   }
 
@@ -536,9 +679,115 @@
     return data.signedUrl;
   }
 
+  /* ----------------- fila: envio e leitura, um de cada vez ----------------- */
+
+  let queue = Promise.resolve();
+  let changeSeq = 0;     // aumenta a cada mudança feita neste aparelho
+  let waitingPush = null; // já está na fila e ainda não começou: aproveita
+  let waitingPull = null;
+  let wanted = null;     // tabelas pedidas para a próxima leitura (null = todas)
+
+  function exclusive(task) {
+    const run = queue.then(task);
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  function friendly(error) {
+    const auth = error && error.code === 'not-authenticated';
+    return {
+      ok: false,
+      reason: auth ? 'not-authenticated' : (error && error.status ? 'server' : 'offline'),
+      status: error && error.status,
+      error: error && error.message
+    };
+  }
+
+  async function push() {
+    // Aparelho que nunca leu o banco não envia nada antes de ler.
+    if (!readHashes()) {
+      const first = await pull();
+      if (!first.ok || first.products) return first;
+    }
+    const rejected = [];
+    try {
+      let seq;
+      let sent;
+      let changed = false;
+      do {
+        seq = changeSeq;
+        sent = await pushAll();
+        changed = changed || sent.stockChanged;
+        rejected.push(...sent.rejected);
+      } while (seq !== changeSeq); // mudou durante o envio: manda o resto
+      setPendingPush(false);
+      return { ok: true, sent, rejected, changed };
+    } catch (error) {
+      setPendingPush(true);
+      return { ...friendly(error), rejected };
+    }
+  }
+
+  async function pull(only) {
+    const rejected = [];
+    let pushed = false;
+    let pushChanged = false;
+    try {
+      if (!only) await readLevel();
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        if (hasPendingPush() && readHashes()) {
+          const out = await push();
+          rejected.push(...out.rejected);
+          if (!out.ok) return { ...out, rejected };
+          pushed = true;
+          pushChanged = pushChanged || out.changed;
+        }
+        const seq = changeSeq;
+        const data = await readTables(only);
+        if (seq !== changeSeq && readHashes()) continue;
+        const firstSync = !readHashes();
+        const result = applyTables(data);
+        if (firstSync && result.products) setPendingPush(false);
+        return { ok: true, pushed, rejected, ...result, changed: result.changed || pushChanged };
+      }
+      return { ok: true, skipped: true, pushed, rejected, changed: pushChanged };
+    } catch (error) {
+      return { ...friendly(error), rejected };
+    }
+  }
+
+  function autoPush() {
+    if (!config()) return Promise.resolve({ ok: false, reason: 'not-configured' });
+    if (!waitingPush) {
+      waitingPush = exclusive(() => { waitingPush = null; return push(); });
+    }
+    return waitingPush;
+  }
+
+  /** tables: lista do que mudou; sem ela, lê tudo. */
+  function autoPull(tables) {
+    if (!config()) return Promise.resolve({ ok: false, reason: 'not-configured' });
+    if (!waitingPull) wanted = tables ? new Set(tables) : null;
+    else if (!tables) wanted = null;
+    else if (wanted) tables.forEach((name) => wanted.add(name));
+    if (!waitingPull) {
+      waitingPull = exclusive(() => {
+        const only = wanted;
+        waitingPull = null;
+        return pull(only);
+      });
+    }
+    return waitingPull;
+  }
+
+  async function flushBeforeLogout() {
+    if (hasPendingPush()) await autoPush();
+  }
+
   /* --------------------------- tempo real --------------------------- */
 
   let realtimeChannel = null;
+  let live = false; // o banco está avisando na hora
 
   function startRealtime(onChange) {
     const sb = Auth() && Auth().client;
@@ -548,96 +797,126 @@
       realtimeChannel = null;
     }
     realtimeChannel = sb.channel('the3dig-live');
-    ['products', 'sales', 'marketplaces', 'cash_entries', 'marketplace_listings', 'stock_movements', 'purchases'].forEach((table) => {
+    [...Object.keys(TABLES), 'marketplace_listings'].forEach((table) => {
       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
         if (typeof onChange === 'function') onChange(table, payload);
       });
     });
-    realtimeChannel.subscribe();
+    realtimeChannel.subscribe((status) => {
+      const back = status === 'SUBSCRIBED' && !live;
+      live = status === 'SUBSCRIBED';
+      // Voltou a receber avisos: lê tudo, porque algum pode ter se perdido.
+      if (back) refresh();
+    });
     return true;
   }
 
   /* --------------------------- automático --------------------------- */
 
-  let pushInFlight = false;
-  let lastLocalChangeAt = 0;
+  const PUSH_DELAY = 650;
+  const EVENT_DELAY = 400;
+  let handlers = {};
+  let pushTimer = null;
+  let eventTimer = null;
+  let eventTables = new Set();
+  let lastFullRead = 0;
 
-  function friendly(error) {
-    return {
-      ok: false,
-      reason: error && error.code === 'not-authenticated' ? 'not-authenticated' : 'offline',
-      status: error && error.status,
-      error: error && error.message
-    };
+  function report(result) {
+    if (handlers.onResult) handlers.onResult(result);
+    return result;
   }
 
-  async function autoPush() {
-    if (!config()) return { ok: false, reason: 'not-configured' };
-    if (pushInFlight) {
-      setPendingPush(true);
-      return { ok: true, skipped: true };
-    }
-    pushInFlight = true;
-    lastLocalChangeAt = Date.now();
-    try {
-      const sent = await pushAll();
-      setPendingPush(false);
-      return { ok: true, sent };
-    } catch (error) {
-      setPendingPush(true);
-      return friendly(error);
-    } finally {
-      pushInFlight = false;
-      lastLocalChangeAt = Date.now();
-    }
+  /** Algo mudou neste aparelho: envia daqui a pouco (junta cliques seguidos). */
+  function markDirty() {
+    changeSeq += 1;
+    setPendingPush(true);
+    if (handlers.onSaving) handlers.onSaving();
+    window.clearTimeout(pushTimer);
+    pushTimer = window.setTimeout(flush, PUSH_DELAY);
   }
 
-  async function autoPull() {
-    if (!config()) return { ok: false, reason: 'not-configured' };
-    if (pushInFlight) return { ok: true, skipped: true };
+  function flush() {
+    window.clearTimeout(pushTimer);
+    return autoPush().then(report);
+  }
 
-    let pushed = false;
-    let conflict = false;
-    if (hasPendingPush()) {
-      const retry = await autoPush();
-      if (!retry.ok && retry.status === 409) {
-        // Conflito (ex.: mesmo SKU criado em outro aparelho): o banco prevalece.
-        setPendingPush(false);
-        conflict = true;
-      } else if (!retry.ok) {
-        return retry;
-      } else {
-        pushed = true;
+  function refresh(tables) {
+    if (!tables) lastFullRead = Date.now();
+    return autoPull(tables).then(report);
+  }
+
+  function onRemoteChange(table) {
+    if (table === 'marketplace_listings') {
+      if (handlers.onListings) handlers.onListings();
+      return;
+    }
+    eventTables.add(table);
+    if (eventTimer) return;
+    eventTimer = window.setTimeout(() => {
+      const tables = [...eventTables];
+      eventTables = new Set();
+      eventTimer = null;
+      refresh(tables);
+    }, EVENT_DELAY);
+  }
+
+  function heartbeat() {
+    const minutes = live || document.hidden ? 5 : 1;
+    if (hasPendingPush()) flush();
+    if (Date.now() - lastFullRead >= minutes * 60000 - 5000) refresh();
+  }
+
+  /**
+   * Liga a sincronização (depois do login).
+   * onResult(resultado) depois de cada envio/leitura · onSaving() ao mudar algo ·
+   * onListings() quando os anúncios das lojas mudam · onReload() quando outra aba gravou.
+   */
+  function start(events) {
+    handlers = events || {};
+    Store().onChange(markDirty);
+    const first = refresh();
+    startRealtime(onRemoteChange);
+    window.setInterval(heartbeat, 60000);
+    window.addEventListener('online', () => refresh());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (hasPendingPush()) flush(); // vai fechar ou trocar de app: manda agora
+      } else if (!live || Date.now() - lastFullRead > 20000) {
+        refresh();
       }
-    }
-    if (Date.now() - lastLocalChangeAt < 8000) return { ok: true, skipped: true, pushed };
-    try {
-      await pullAll();
-      return { ok: true, pushed, conflict };
-    } catch (error) {
-      return friendly(error);
-    }
+    });
+    window.addEventListener('storage', (event) => {
+      if (event.key !== window.ERP.STORAGE_KEY || !event.newValue) return;
+      Store().reload();
+      if (handlers.onReload) handlers.onReload();
+    });
+    return first;
   }
 
-  async function flushBeforeLogout() {
-    if (hasPendingPush()) await autoPush();
-  }
+  Store().setLedger(hasEngine());
 
   window.ERP.SupabaseSync = {
     config,
     request,
     testConnection,
+    start,
+    refresh,
+    flush,
     pushAll,
     pullAll,
     pullProducts,
+    uploadFile,
     uploadCashReceipt,
     receiptPath,
     receiptSignedUrl,
     autoPull,
     autoPush,
     flushBeforeLogout,
-    startRealtime,
     hasPendingPush,
-    _internals: { fingerprint, productRow, productFromRow, cashRow, saleRow, saleFromRow, movementToRow, movementFromRow, MAPS, TABLES }
+    hasEngine,
+    get live() { return live; },
+    _internals: {
+      fingerprint, markDirty, productRow, productFromRow, cashRow, saleRow, saleFromRow, movementToRow, movementFromRow, MAPS, TABLES
+    }
   };
 })();

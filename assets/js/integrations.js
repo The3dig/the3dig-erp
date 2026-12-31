@@ -1,132 +1,304 @@
-/* The3dig ERP — integrações oficiais com marketplaces.
- * O navegador só pede ações às Edge Functions do Supabase; quem fala com a
- * API do marketplace (e guarda tokens/segredos) é o servidor. */
+/* The3dig ERP — lojas ligadas por API.
+ * O navegador só pede; quem fala com a loja (e guarda as chaves) é a função
+ * "lojas" no servidor. Aqui ficam os anúncios e a situação de cada loja. */
 (function () {
   'use strict';
 
-  // Canal → prefixo das Edge Functions. Novos canais entram aqui.
-  const SUPPORTED = {
-    mercadolivre: { auth: 'ml-auth', sync: 'ml-sync', label: 'Mercado Livre' }
+  const COLUMNS = 'id,channel,item_id,variation_id,sku,erp_sku,title,price,stock,wanted,status,permalink,source,sync_state,sync_error,synced_at,locked,extra';
+
+  /*
+   * Como ligar cada loja. `fields` são as chaves que a própria loja entrega para quem cadastra o
+   * aplicativo: a pessoa cola aqui e elas vão direto para o cofre do servidor.
+   */
+  const GUIDES = {
+    mercadolivre: {
+      steps: [
+        'Toque em Conectar.',
+        'No site do Mercado Livre, entre com a conta da loja e toque em Permitir.',
+        'Você volta para o ERP com a loja ligada.'
+      ],
+      fields: [['client_id', 'ID do aplicativo'], ['client_secret', 'Chave secreta']]
+    },
+    magalu: {
+      note: 'Precisa do login da empresa (CNPJ) no Magalu.',
+      steps: [
+        'Em developers.magalu.com, crie um aplicativo com a conta da loja.',
+        'Use o endereço de retorno abaixo.',
+        'Cole aqui as duas chaves que o Magalu mostrar.'
+      ],
+      fields: [['client_id', 'Client ID'], ['client_secret', 'Client Secret']]
+    },
+    shopee: {
+      note: 'A Shopee só aceita loja com CNPJ e pelo menos 1 venda concluída nos últimos 30 dias. A aprovação leva de 1 a 2 dias.',
+      steps: [
+        'Em open.shopee.com, cadastre-se como "Registered Business Seller".',
+        'Crie um aplicativo do tipo "Seller In House System" com o endereço de retorno abaixo.',
+        'Depois de aprovado, cole aqui as chaves.'
+      ],
+      fields: [['partner_id', 'Partner ID'], ['partner_key', 'Partner Key'], ['push_key', 'Push Key (avisos)']]
+    },
+    amazon: {
+      note: 'A Amazon só libera para conta no plano Profissional, e a aprovação costuma passar de 2 semanas.',
+      steps: [
+        'No Seller Central, abra Apps e serviços → Desenvolver apps e peça acesso como desenvolvedor privado.',
+        'Com o acesso aprovado, crie o aplicativo e autorize a sua própria loja.',
+        'Cole aqui as chaves.'
+      ],
+      fields: [['client_id', 'Client ID (LWA)'], ['client_secret', 'Client Secret'], ['refresh_token', 'Refresh Token'], ['seller_id', 'ID do vendedor']]
+    },
+    tiktok: {
+      note: 'O TikTok só libera a ligação para lojas que têm gerente de conta. Enquanto isso, anote os anúncios no ERP: ele mostra qual quantidade corrigir.',
+      steps: [],
+      fields: []
+    },
+    shein: { note: 'Esta loja ainda não tem ligação automática no ERP.', steps: [], fields: [] }
   };
 
   let listings = [];
+  // online: null = ainda não perguntei; false = a função "lojas" não está publicada
+  let server = { online: null, channels: {}, push: {} };
+  let notify = () => {};
 
-  function cfg() {
+  const Store = () => window.ERP.Store;
+  const Sync = () => window.ERP.SupabaseSync;
+  const upper = (value) => String(value || '').trim().toUpperCase();
+
+  /* ----------------------- conversa com o servidor ----------------------- */
+
+  function base() {
     const c = window.ERP_CONFIG || {};
-    return { url: String(c.supabaseUrl || '').replace(/\/$/, ''), key: c.supabasePublishableKey };
+    return { url: `${String(c.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/lojas`, key: c.supabasePublishableKey };
   }
 
-  async function call(fn, body) {
-    const { url, key } = cfg();
+  async function call(action, body) {
+    const { url, key } = base();
     const token = await window.ERP.Auth.getAccessToken();
-    if (!token) throw new Error('Faça login novamente.');
+    if (!token) throw new Error('Entre no ERP de novo.');
     let response;
     try {
-      response = await fetch(`${url}/functions/v1/${fn}`, {
+      response = await fetch(url, {
         method: 'POST',
         headers: { apikey: key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body || {})
+        body: JSON.stringify({ action, ...(body || {}) })
       });
     } catch (error) {
-      throw new Error('Sem conexão com o servidor de integrações.');
+      throw new Error('Sem internet, ou o servidor das lojas não respondeu.');
     }
     let data = null;
     try { data = await response.json(); } catch (error) { /* corpo vazio */ }
     if (response.status === 404) {
-      throw new Error('As funções de integração ainda não foram publicadas no Supabase (veja docs/INTEGRACOES.md).');
+      const error = new Error('O servidor das lojas ainda não foi publicado.');
+      error.missing = true;
+      throw error;
     }
     if (!response.ok || (data && data.ok === false)) {
-      throw new Error((data && data.error) || `Erro ${response.status} no servidor de integrações.`);
+      throw new Error((data && data.error) || `O servidor das lojas respondeu com erro ${response.status}.`);
     }
     return data || {};
   }
 
-  function spec(channel) {
-    const found = SUPPORTED[channel];
-    if (!found) throw new Error('Este canal ainda não tem integração oficial.');
-    return found;
+  const rpc = (name, args) => Sync().request(`rpc/${name}`, { method: 'POST', body: JSON.stringify(args) });
+
+  /* --------------------------- situação da loja --------------------------- */
+
+  async function loadStatus() {
+    try {
+      const data = await call('status');
+      server = { online: true, channels: data.channels || {}, push: data.push || {} };
+    } catch (error) {
+      if (error.missing) server = { online: false, channels: {}, push: {} };
+    }
+    return server;
   }
 
+  /** ready: as chaves do aplicativo já estão no servidor; é só autorizar. */
+  function channelState(channel) {
+    return { online: server.online, ready: false, ...(server.channels[channel] || {}) };
+  }
+
+  function guide(channel) {
+    const found = GUIDES[channel] || GUIDES.shein;
+    return {
+      note: found.note || '',
+      steps: found.steps,
+      fields: found.fields.map(([name, label]) => ({ name, label })),
+      returnUrl: `${base().url}/retorno/${channel}`,
+      noticeUrl: `${base().url}/aviso/${channel}`
+    };
+  }
+
+  /** Dá para ligar esta loja? (falso: a loja não oferece ligação para nós) */
+  const isSupported = (channel) => guide(channel).fields.length > 0;
+
   async function connect(channel) {
-    const returnUrl = window.location.origin + window.location.pathname;
-    const data = await call(spec(channel).auth, { action: 'start', returnUrl });
-    if (!data.url) throw new Error('O servidor não devolveu o link de autorização.');
+    const data = await call('connect', { channel, returnUrl: window.location.origin + window.location.pathname });
+    if (!data.url) throw new Error('A loja não devolveu o endereço para autorizar.');
     window.location.href = data.url;
   }
 
-  function disconnect(channel) {
-    return call(spec(channel).auth, { action: 'disconnect' });
+  const disconnect = (channel) => call('disconnect', { channel });
+  const sync = (channel) => call('sync', { channel });
+  const prices = (channel, dryRun) => call('prices', { channel, dryRun });
+
+  async function saveKeys(channel, keys) {
+    await call('keys', { channel, keys });
+    await loadStatus();
   }
 
-  function sync(channel) {
-    return call(spec(channel).sync, { action: 'pull' });
-  }
-
-  function push(channel, options) {
-    const opts = options || {};
-    return call(spec(channel).sync, {
-      action: 'push',
-      dryRun: opts.dryRun !== false,
-      includePrices: opts.includePrices === true
-    });
-  }
+  /* ------------------------------- anúncios ------------------------------- */
 
   async function refreshListings() {
     try {
       const rows = [];
       const pageSize = 1000;
       for (let from = 0; ; from += pageSize) {
-        const page = await window.ERP.SupabaseSync.request(
-          'marketplace_listings?select=id,channel,item_id,variation_id,sku,title,price,stock,status,permalink&order=title.asc',
-          { method: 'GET', headers: { Range: `${from}-${from + pageSize - 1}`, 'Range-Unit': 'items' } }
-        );
+        const page = await Sync().request(`marketplace_listings?select=${COLUMNS}&order=title.asc,id.asc`, {
+          method: 'GET', headers: { Range: `${from}-${from + pageSize - 1}`, 'Range-Unit': 'items' }
+        });
         if (!Array.isArray(page)) break;
         rows.push(...page);
         if (page.length < pageSize) break;
       }
       listings = rows;
     } catch (error) {
-      // Sem a migração rodada ou offline: mantém o que já tinha.
+      // Sem internet (ou banco na versão antiga): fica com o que já tinha.
     }
     return listings;
   }
 
-  function listingStats(channel) {
-    const skus = new Set(window.ERP.Store.state.products.map((p) => p.sku.toUpperCase()));
-    const mine = listings.filter((l) => l.channel === channel);
-    const linked = mine.filter((l) => l.sku && skus.has(String(l.sku).toUpperCase())).length;
-    return { total: mine.length, linked, unlinked: mine.length - linked };
+  // O banco avisa uma vez por anúncio mudado: junta a rajada em uma leitura só.
+  let refreshTimer = null;
+  function listingsChanged() {
+    window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(() => refreshListings().then(() => notify()), 400);
   }
 
-  // Volta do site do marketplace: ERP/#marketplaces?ml=ok | ml=error&msg=...
-  // Lido no carregamento: o roteador do app reescreve o hash logo em seguida.
-  const initialReturn = String(window.location.hash || '').match(/[?&]ml=(ok|error)(?:&msg=([^&]*))?/);
+  const isLinked = (listing) => listing.wanted !== null && listing.wanted !== undefined;
 
-  function handleReturn() {
-    const match = initialReturn;
-    refreshListings().then(() => {
-      if (window.ERP.App && window.ERP.App.renderAll) window.ERP.App.renderAll();
+  /** Loja mostrando uma quantidade diferente da certa. */
+  function isWrong(listing) {
+    return isLinked(listing) && !listing.locked && listing.stock !== null && listing.stock !== listing.wanted;
+  }
+
+  function listingStats(channel) {
+    const mine = channel ? listings.filter((listing) => listing.channel === channel) : listings;
+    const linked = mine.filter(isLinked).length;
+    return {
+      total: mine.length,
+      linked,
+      unlinked: mine.length - linked,
+      wrong: mine.filter(isWrong).length,
+      errors: mine.filter((listing) => listing.sync_state === 'erro').length
+    };
+  }
+
+  const listingsOf = (sku) => listings.filter((listing) => upper(listing.sku) === upper(sku));
+
+  /** O que muda nos anúncios desta loja com estes limites (para a pessoa conferir antes de ligar). */
+  function differences(channel, limits) {
+    const products = new Map(Store().state.products.map((product) => [upper(product.sku), product]));
+    return listings.filter((listing) => listing.channel === channel && !listing.locked).reduce((out, listing) => {
+      const product = products.get(upper(listing.sku));
+      if (!product) return out;
+      const cap = limits.stockCap == null ? Infinity : limits.stockCap;
+      const to = Store().isActive(product)
+        ? Math.max(0, Math.min(cap, product.stock - (limits.stockReserve || 0)))
+        : 0;
+      if (to !== listing.stock) out.push({ listing, from: listing.stock, to });
+      return out;
+    }, []);
+  }
+
+  async function linkListing(id, sku) {
+    await rpc('link_listing', { p_id: id, p_sku: sku });
+    await refreshListings();
+  }
+
+  async function retry(channel) {
+    await rpc('retry_listings', { p_channel: channel || null });
+    await refreshListings();
+  }
+
+  /* Loja sem ligação automática: o anúncio é anotado e corrigido à mão. */
+
+  async function saveManual(entry) {
+    const id = entry.id || `m_${entry.channel}_${window.ERP.utils.uid('l')}`;
+    await Sync().request('marketplace_listings?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ ...entry, id, source: 'manual' }])
     });
-    if (!match) return;
-    const toast = window.ERP.Toast;
-    if (match[1] === 'ok') {
-      toast.success('Mercado Livre conectado', 'Clique em Sincronizar para trazer anúncios e pedidos.', 9000);
+    await refreshListings();
+  }
+
+  async function markFixed(listing) {
+    await Sync().request(`marketplace_listings?id=eq.${encodeURIComponent(listing.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ stock: listing.wanted, synced_at: new Date().toISOString() })
+    });
+    await refreshListings();
+  }
+
+  async function removeManual(id) {
+    await Sync().request(`marketplace_listings?id=eq.${encodeURIComponent(id)}&source=eq.manual`, {
+      method: 'DELETE', headers: { Prefer: 'return=minimal' }
+    });
+    await refreshListings();
+  }
+
+  /* -------------------------------- partida ------------------------------- */
+
+  // Volta do site da loja: ERP/#marketplaces?loja=<canal>&ok=1 (ou &msg=<motivo>).
+  // Lido no carregamento: o roteador do app reescreve o endereço logo em seguida.
+  const comeback = /[?&]loja=([a-z]+)(?:&ok=(1))?(?:&msg=([^&]*))?/.exec(String(window.location.hash || ''));
+
+  function showComeback() {
+    if (!comeback) return;
+    const [, channel, ok, message] = comeback;
+    const market = window.ERP.MARKETPLACES.find((item) => item.id === channel);
+    const name = market ? market.name : 'Loja';
+    if (ok) {
+      window.ERP.Toast.success(`${name} ligada!`, 'Buscando os anúncios e os pedidos. As próximas vendas entram sozinhas.', 10000);
     } else {
-      toast.danger('Conexão não concluída', decodeURIComponent(match[2] || 'O Mercado Livre recusou a autorização.'), 10000);
+      window.ERP.Toast.danger(`${name} não foi ligada`, decodeURIComponent(message || 'A autorização não foi concluída.'), 12000);
     }
-    history.replaceState(null, '', window.location.pathname + '#marketplaces');
+    window.history.replaceState(null, '', `${window.location.pathname}#marketplaces`);
+  }
+
+  async function start(onChange) {
+    notify = onChange;
+    showComeback();
+    await Promise.all([loadStatus(), refreshListings()]);
+    notify();
   }
 
   window.ERP = window.ERP || {};
   window.ERP.Integrations = {
-    isSupported: (channel) => Boolean(SUPPORTED[channel]),
+    start,
+    call,
+    loadStatus,
+    channelState,
+    guide,
+    isSupported,
     connect,
     disconnect,
     sync,
-    push,
+    prices,
+    saveKeys,
     refreshListings,
+    listingsChanged,
     listingStats,
-    handleReturn,
-    get listings() { return listings; }
+    listingsOf,
+    isLinked,
+    isWrong,
+    differences,
+    linkListing,
+    retry,
+    saveManual,
+    markFixed,
+    removeManual,
+    get listings() { return listings; },
+    get pushKey() { return server.push.publicKey || null; }
   };
 })();
