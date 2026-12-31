@@ -8,7 +8,7 @@
  *
  * Cada loja tem um arquivo que só traduz o jeito dela. Estoque, custo, lucro e "não repetir
  * pedido" são do banco (apply_order), então um aviso repetido ou atrasado nunca estraga nada. */
-import { cancelMessage, createAvisos, saleMessage } from './avisos.js';
+import { cancelMessage, createAvisos, saleMessage, troubleMessage } from './avisos.js';
 import { base64url, DAY, ERP_URL, MINUTE, Recusa, revoked } from './base.js';
 import { mercadolivre } from './mercadolivre.js';
 
@@ -27,6 +27,17 @@ async function pool(list, size, work) {
   await Promise.all(Array.from({ length: Math.min(size, queue.length) }, async () => {
     while (queue.length) await work(queue.shift());
   }));
+}
+
+/** Faz todos os passos, mesmo que um falhe, e só no fim conta o primeiro problema. */
+async function allSteps(...steps) {
+  const results = [];
+  let problem = null;
+  for (const step of steps) {
+    results.push(await step().catch((error) => { problem = problem || error; }));
+  }
+  if (problem) throw problem;
+  return results;
 }
 
 /* =================================== banco =================================== */
@@ -140,6 +151,7 @@ export function createLojas(options) {
   }
 
   const avisos = createAvisos({ db, http, now });
+  const tell = (message) => avisos.send(message).catch((error) => console.error(error.message)); // celular mudo não trava a venda
 
   /* --------------------------- chaves e acesso --------------------------- */
 
@@ -240,8 +252,10 @@ export function createLojas(options) {
     const message = error ? textOf(error) : null;
     const [market] = await db.select('marketplaces', `id=eq.${channel}&select=last_error`);
     if (!market || (market.last_error || null) === message) return;
-    await db.update('marketplaces', `id=eq.${channel}`, { last_error: message });
-    if (message) await log(channel, 'erro', message);
+    await db.update('marketplaces', `id=eq.${channel}`, { last_error: message, expired: Boolean(error && error.revoked) });
+    if (!message) return;
+    await log(channel, 'erro', message);
+    if (error.revoked || error.order) await tell(troubleMessage(stores[channel], message));
   }
 
   /* ---------------------------------- vendas --------------------------------- */
@@ -261,11 +275,15 @@ export function createLojas(options) {
         { short: news.short, unknown: news.unknown });
     }
     const message = isNew && ({ created: saleMessage, cancelled: cancelMessage }[out.result]);
-    if (message) await avisos.send(message(store, news)).catch((error) => console.error(error.message));
-    // Vendeu o que não tinha: o anúncio mostrava mais do que o ERP pensava. Confere já, sem esperar o relógio.
-    if (news.short.length) {
-      const items = new Set(order.items.map((item) => item.listing_id.split(':')[1]));
-      for (const id of items) await readListing(store, shop, id).catch((error) => console.error(error.message));
+    if (message) await tell(message(store, news));
+    // A loja mexeu no próprio anúncio quando vendeu ou cancelou: lê de novo em vez de adivinhar.
+    // Não deu para ler? "Não sei quanto ela mostra" faz o ERP mandar a quantidade certa.
+    if (isNew && ['created', 'cancelled', 'waiting'].includes(out.result)) {
+      const items = new Set(order.items.map((item) => String(item.listing_id || '').split(':')[1]).filter(Boolean));
+      for (const id of items) {
+        await readListing(store, shop, id)
+          .catch(() => db.update('marketplace_listings', `channel=eq.${store.id}&item_id=eq.${encodeURIComponent(id)}`, { stock: null }));
+      }
     }
     return out;
   }
@@ -284,11 +302,13 @@ export function createLojas(options) {
         const out = await applyOrder(store, shop, order);
         if (out.result in count) count[out.result] += 1;
       } catch (error) { // um pedido com defeito não segura os outros, e volta na próxima
-        problem = problem || new Recusa(500, `Pedido ${order.external_id}: ${textOf(error)}`);
+        problem = problem || new Recusa(500, `O pedido ${order.external_id} não entrou no ERP (${textOf(error)}). Confira na loja.`, { order: true });
       }
     }
+    // Com defeito, insiste por um dia: mais que isso, cada volta releria pedidos demais.
+    const done = problem ? Math.max(Date.parse(market.last_poll) || 0, started - DAY) : started;
+    await db.update('marketplaces', `id=eq.${store.id}`, { last_poll: iso(done) });
     if (problem) throw problem;
-    await db.update('marketplaces', `id=eq.${store.id}`, { last_poll: iso(started) });
     return count;
   }
 
@@ -329,12 +349,14 @@ export function createLojas(options) {
   const readListing = async (store, shop, id) => saveListings((await store.listing(shop, id)).map((row) => listingRow(store, row)));
 
   async function syncListings(store, shop) {
-    const rows = (await store.listings(shop)).map((row) => listingRow(store, row));
+    const found = await store.listings(shop);
+    const rows = found.filter((row) => !row.unread).map((row) => listingRow(store, row));
     await saveListings(rows);
     // Anúncio que sumiu da loja sai da lista; se a pessoa ligou à mão, o vínculo fica guardado.
     const current = new Set(rows.map((row) => row.id));
-    const old = await db.select('marketplace_listings', `channel=eq.${store.id}&source=eq.api&select=id,erp_sku,status&order=id`);
-    const gone = rows.length ? old.filter((row) => !current.has(row.id)) : [];
+    const unread = new Set(found.filter((row) => row.unread).map((row) => String(row.item_id))); // existe, só não deu para ler agora
+    const old = await db.select('marketplace_listings', `channel=eq.${store.id}&source=eq.api&select=id,item_id,erp_sku,status&order=id`);
+    const gone = rows.length ? old.filter((row) => !current.has(row.id) && !unread.has(row.item_id)) : [];
     const quoted = (list) => encodeURIComponent(`(${list.map((row) => `"${row.id.replace(/["\\]/g, '\\$&')}"`).join(',')})`);
     for (const part of chunk(gone.filter((row) => !row.erp_sku), 100)) await db.remove('marketplace_listings', `id=in.${quoted(part)}`);
     for (const part of chunk(gone.filter((row) => row.erp_sku && row.status !== 'closed'), 100)) {
@@ -426,9 +448,11 @@ export function createLojas(options) {
   async function sync(store, deadline) {
     try {
       const shop = await open(store);
-      const listings = await syncListings(store, shop);
-      const orders = await syncOrders(store, shop, await marketOf(store.id), deadline);
-      await reviewOrders(store, shop, deadline);
+      const [listings, orders] = await allSteps(
+        () => syncListings(store, shop),
+        async () => syncOrders(store, shop, await marketOf(store.id), deadline),
+        () => reviewOrders(store, shop, deadline)
+      );
       await note(store.id, null);
       const linked = await db.select('marketplace_listings', `channel=eq.${store.id}&wanted=is.null&select=id&order=id`);
       return { listings: listings.length, unlinked: linked.length, newOrders: orders.created, cancelled: orders.cancelled };
@@ -449,11 +473,14 @@ export function createLojas(options) {
       if (!wantsOrders && !wantsReview) return;
       try {
         const shop = await open(store);
-        if (wantsOrders) await syncOrders(store, shop, market, deadline);
-        if (wantsReview) {
-          await syncListings(store, shop);
-          await reviewOrders(store, shop, deadline);
-        }
+        await allSteps(
+          async () => { if (wantsOrders) await syncOrders(store, shop, market, deadline); },
+          async () => {
+            if (!wantsReview) return;
+            await syncListings(store, shop);
+            await reviewOrders(store, shop, deadline);
+          }
+        );
         await note(store.id, null);
       } catch (error) {
         await note(store.id, error);
@@ -512,13 +539,19 @@ export function createLojas(options) {
     return { url: await store.authorizeUrl({ keys, redirectUri: redirectOf(store), state, challenge, now }) };
   }
 
-  /** Guarda o acesso e liga a loja. Religar a mesma conta mantém a data: os pedidos do intervalo contam. */
+  /**
+   * Guarda o acesso e liga a loja. Religar a mesma conta mantém a data: os pedidos do intervalo baixam o
+   * estoque. Vale também para quem desligou e ligou no mesmo dia; depois disso, a contagem é que manda.
+   */
   async function link(store, fresh) {
-    const [old] = await db.select('marketplace_tokens', `channel=eq.${store.id}`);
-    const same = old && old.external_user_id === String(fresh.account);
+    const [[old], market] = await Promise.all([db.select('marketplace_tokens', `channel=eq.${store.id}`), marketOf(store.id)]);
+    const isSame = (account) => String(account) === String(fresh.account);
+    let since = null;
+    if (old && isSame(old.external_user_id)) since = old.connected_at;
+    else if (!old && isSame(market.external_user_id) && Date.parse(market.last_poll) > now() - DAY) since = market.last_poll;
     await db.upsert('marketplace_tokens', [{
-      ...tokenRow(store, fresh, same ? old : null),
-      connected_at: same ? old.connected_at : iso(now())
+      ...tokenRow(store, fresh, since ? old : null),
+      connected_at: since || iso(now())
     }], 'channel');
     await db.upsert('marketplaces', [{
       id: store.id,
@@ -527,8 +560,9 @@ export function createLojas(options) {
       account: fresh.name || null,
       external_user_id: String(fresh.account),
       last_error: null,
+      expired: false,
       last_sync: null,
-      ...(same ? {} : { last_poll: null })
+      ...(since ? {} : { last_poll: null })
     }], 'id');
     await log(store.id, 'ligação', `Ligada como ${fresh.name || fresh.account}`);
     background(sync(store, now() + WORK_TIME).catch(() => {}));
@@ -554,7 +588,7 @@ export function createLojas(options) {
 
   async function disconnect(store) {
     await db.remove('marketplace_tokens', `channel=eq.${store.id}`);
-    await db.update('marketplaces', `id=eq.${store.id}`, { api_connected: false, auto_stock: false, last_error: null });
+    await db.update('marketplaces', `id=eq.${store.id}`, { api_connected: false, auto_stock: false, last_error: null, expired: false });
     await log(store.id, 'ligação', 'Desligada no ERP');
   }
 

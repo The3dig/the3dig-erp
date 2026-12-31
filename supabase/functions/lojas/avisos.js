@@ -57,6 +57,11 @@ export const cancelMessage = (store, { order, sale }) => ({
   hash: '#vendas'
 });
 
+/** Problema que só a pessoa resolve: sem isto, a loja ficaria parada até alguém abrir o ERP. */
+export const troubleMessage = (store, message) => ({
+  title: `${store.name} precisa de você`, body: message, tag: `loja-${store.id}`, hash: '#marketplaces'
+});
+
 export function createAvisos({ db, http, now }) {
   /** Chave que identifica o ERP nos aparelhos. Nasce sozinha na primeira vez e não muda mais. */
   async function identity() {

@@ -27,7 +27,8 @@ async function askToken({ keys, http }, params) {
     method: 'POST', form: { client_id: keys.client_id, client_secret: keys.client_secret, ...params }
   });
   if (reply.ok) return reply.data;
-  if (params.grant_type === 'refresh_token' && reply.status < 500 && reply.status !== 429) throw revoked('Mercado Livre');
+  // Só estas duas respostas querem dizer "autorize de novo". Qualquer outra passa, ou é problema do aplicativo.
+  if (params.grant_type === 'refresh_token' && ['invalid_grant', 'unauthorized_client'].includes((reply.data || {}).error)) throw revoked('Mercado Livre');
   throw refusal(reply);
 }
 
@@ -73,18 +74,21 @@ const stamp = (time) => new Date(time).toISOString().replace('Z', '-00:00');
 
 const lacksSku = (item) => (item.variations || []).some((variation) => !skuOf(variation)) || (!(item.variations || []).length && !skuOf(item));
 
-const readItem = (shop, id) => call(shop, `/items/${id}?include_attributes=all`);
+const readItem = (shop, id, soft) => call(shop, `/items/${id}?include_attributes=all`, undefined, soft);
 
+/** Um anúncio que a loja não deixou ler agora volta como { id, unread }: os outros não esperam por ele. */
 async function readItems(shop, ids) {
   const items = [];
   for (let i = 0; i < ids.length; i += 20) {
     const part = ids.slice(i, i + 20);
     const rows = await call(shop, `/items/bulk?ids=${part.join(',')}&include_attributes=all`, undefined, true);
-    const found = (Array.isArray(rows) ? rows : []).filter((row) => row && (row.status_code || row.code) === 200 && row.body).map((row) => row.body);
-    const have = new Set(found.map((item) => item.id));
-    for (const id of part.filter((one) => !have.has(one))) found.push(await readItem(shop, id));
-    // A leitura em grupo às vezes não traz o código do vendedor: confere um por um antes de dizer que falta.
-    for (const item of found) items.push(lacksSku(item) ? (await call(shop, `/items/${item.id}?include_attributes=all`, undefined, true)) || item : item);
+    const found = new Map((Array.isArray(rows) ? rows : [])
+      .filter((row) => row && (row.status_code || row.code) === 200 && row.body).map((row) => [row.body.id, row.body]));
+    for (const id of part) {
+      const item = found.get(id);
+      // A leitura em grupo às vezes não traz o código do vendedor: confere sozinho antes de dizer que falta.
+      items.push(item && !lacksSku(item) ? item : (await readItem(shop, id, true)) || item || { id, unread: true });
+    }
   }
   return items;
 }
@@ -155,12 +159,13 @@ export function toOrder(order, { shipment = null, freight = 0, shipBy = null, to
 
 async function withDetails(shop, order) {
   const id = order.shipping && order.shipping.id;
-  const wantsShipment = id && order.status !== 'cancelled';
+  const isLive = id && order.status !== 'cancelled';
   const [pack, shipment, costs, sla] = await Promise.all([
     order.pack_id ? call(shop, `/packs/${order.pack_id}`, undefined, true) : null,
-    wantsShipment ? call(shop, `/shipments/${id}`, { headers: { 'x-format-new': 'true' } }, true) : null,
-    wantsShipment ? call(shop, `/shipments/${id}/costs`, undefined, true) : null,
-    wantsShipment ? call(shop, `/shipments/${id}/sla`, undefined, true) : null
+    // No cancelado o envio também importa: se o pacote já saiu, a peça não está na prateleira.
+    id ? call(shop, `/shipments/${id}`, { headers: { 'x-format-new': 'true' } }, true) : null,
+    isLive ? call(shop, `/shipments/${id}/costs`, undefined, true) : null,
+    isLive ? call(shop, `/shipments/${id}/sla`, undefined, true) : null
   ]);
   const together = Math.max(1, ((pack && pack.orders) || []).length);
   const senders = (costs && costs.senders) || [];
@@ -206,7 +211,8 @@ export const mercadolivre = {
 
   sign: ({ shop, url, request }) => [url, { ...request, headers: { ...request.headers, Authorization: `Bearer ${shop.token}` } }],
 
-  listings: async (shop) => (await readItems(shop, await itemIds(shop))).filter((item) => item.status !== 'closed').flatMap(toListings),
+  listings: async (shop) => (await readItems(shop, await itemIds(shop))).filter((item) => item.status !== 'closed')
+    .flatMap((item) => (item.unread ? [{ item_id: item.id, unread: true }] : toListings(item))),
 
   listing: async (shop, id) => toListings(await readItem(shop, id)),
 
