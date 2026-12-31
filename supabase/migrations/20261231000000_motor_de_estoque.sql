@@ -905,6 +905,43 @@ drop trigger if exists sales_b_tela_velha on public.sales;
 create trigger sales_b_tela_velha before update on public.sales
 for each row execute function erp.sales_stale();
 
+/*
+  Loja corrigida à mão: quando a venda é registrada aqui, a loja já baixou o anúncio dela; quando é
+  cancelada antes do envio, já repôs. Anota o mesmo, para o ERP não pedir correção do que está certo.
+  A peça que volta depois de enviada a loja não repõe sozinha: aí a correção é necessária.
+*/
+create or replace function erp.sales_typed_listing()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_was boolean := tg_op = 'UPDATE' and old.stock_applied; -- já estava segurando as peças?
+  v_sign integer;
+begin
+  if new.status = 'paid' and new.stock_applied and not v_was then
+    v_sign := -1;
+  elsif v_was and old.status = 'paid' and new.status = 'cancelled' and not new.stock_applied then
+    v_sign := 1;
+  else
+    return null;
+  end if;
+  update public.marketplace_listings l
+     set stock = greatest(0, l.stock + v_sign * x.qty)
+    from (select upper(it ->> 'sku') as sku, sum((it ->> 'qty')::integer)::integer as qty
+            from jsonb_array_elements(new.items) it group by 1) x
+   where l.channel = new.channel_id and l.source = 'manual' and upper(l.sku) = x.sku
+     -- Venda mais velha que a anotação: a quantidade anotada já veio sem ela.
+     and (v_sign > 0 or l.synced_at is null or new.sale_at >= l.synced_at)
+     -- Dois anúncios do mesmo produto na loja: não dá para saber qual vendeu, a pessoa confere os dois.
+     and not exists (select 1 from public.marketplace_listings o
+                      where o.channel = l.channel and upper(o.sku) = x.sku and o.id <> l.id);
+  return null;
+end;
+$$;
+
+drop trigger if exists sales_c_anuncio_anotado on public.sales;
+create trigger sales_c_anuncio_anotado after insert or update on public.sales
+for each row execute function erp.sales_typed_listing();
+
 -- ---------------------------------------------------------------------
 -- 9. Fila de correção das lojas (usada pela função "lojas")
 -- ---------------------------------------------------------------------
