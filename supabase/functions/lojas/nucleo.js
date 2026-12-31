@@ -169,6 +169,8 @@ export function createLojas(options) {
 
   const redirectOf = (store) => (store.legacyRedirect ? env(store.legacyRedirect.env) || `${functionsUrl}/${store.legacyRedirect.path}` : `${functionsUrl}/lojas/retorno/${store.id}`);
 
+  const noticeOf = (store) => `${functionsUrl}/${store.legacyNotice || `lojas/aviso/${store.id}`}`;
+
   const isStale = (row) => Date.parse(row.expires_at) <= now() + 2 * MINUTE;
 
   function tokenRow(store, fresh, old) {
@@ -601,8 +603,12 @@ export function createLojas(options) {
     await Promise.all(Object.values(stores).map(async (store) => {
       const token = tokens.find((row) => row.channel === store.id);
       const market = markets.find((row) => row.id === store.id) || {};
+      const keys = await keysOf(store);
       channels[store.id] = {
-        ready: isReady(store, await keysOf(store)),
+        ready: isReady(store, keys),
+        saved: Object.keys(keys), // só os nomes: a tela pede apenas o que falta
+        returnUrl: redirectOf(store),
+        noticeUrl: noticeOf(store),
         connected: Boolean(token),
         account: market.account || null,
         error: market.last_error || null,
@@ -620,7 +626,7 @@ export function createLojas(options) {
     });
     const [saved] = await db.select('server_vault', `key=eq.loja:${store.id}&select=value`);
     const merged = { ...(saved && saved.value), ...value };
-    if (!isReady(store, merged)) throw new Recusa(400, 'Preencha todas as chaves.');
+    if (!isReady(store, { ...await keysOf(store), ...value })) throw new Recusa(400, 'Preencha todas as chaves.');
     await db.upsert('server_vault', [{ key: `loja:${store.id}`, value: merged, updated_at: iso(now()) }], 'key');
     await log(store.id, 'ligação', 'Chaves do aplicativo guardadas');
   }

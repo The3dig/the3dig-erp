@@ -1,5 +1,5 @@
 /* The3dig ERP — Mercado Livre, traduzido para o ERP. */
-import { cents, MINUTE, Recusa, revoked } from './base.js';
+import { badKeys, cents, MINUTE, Recusa, revoked } from './base.js';
 
 const API = 'https://api.mercadolibre.com';
 const ID = 'mercadolivre';
@@ -27,8 +27,10 @@ async function askToken({ keys, http }, params) {
     method: 'POST', form: { client_id: keys.client_id, client_secret: keys.client_secret, ...params }
   });
   if (reply.ok) return reply.data;
-  // Só estas duas respostas querem dizer "autorize de novo". Qualquer outra passa, ou é problema do aplicativo.
-  if (params.grant_type === 'refresh_token' && ['invalid_grant', 'unauthorized_client'].includes((reply.data || {}).error)) throw revoked('Mercado Livre');
+  const reason = (reply.data || {}).error;
+  if (reason === 'invalid_client') throw badKeys('Mercado Livre');
+  // Só estas duas respostas querem dizer "autorize de novo". Qualquer outra passa sozinha.
+  if (params.grant_type === 'refresh_token' && ['invalid_grant', 'unauthorized_client'].includes(reason)) throw revoked('Mercado Livre');
   throw refusal(reply);
 }
 
@@ -187,6 +189,7 @@ export const mercadolivre = {
   envKeys: { client_id: 'ML_CLIENT_ID', client_secret: 'ML_CLIENT_SECRET' },
   // Endereço de volta que já está cadastrado no aplicativo do Mercado Livre.
   legacyRedirect: { env: 'ML_REDIRECT_URI', path: 'ml-auth' },
+  legacyNotice: 'ml-webhook',
   pollEvery: 3 * MINUTE,
 
   authorizeUrl({ keys, redirectUri, state, challenge }) {

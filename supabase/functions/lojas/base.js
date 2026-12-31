@@ -17,6 +17,9 @@ export class Recusa extends Error {
 /** A loja não aceita mais o acesso: só a pessoa, autorizando de novo, resolve. */
 export const revoked = (name) => new Recusa(409, `${name}: a autorização venceu. Toque em Conectar de novo.`, { revoked: true });
 
+/** Chave do aplicativo errada (ou renovada no site da loja): autorizar de novo não adianta. */
+export const badKeys = (name) => new Recusa(502, `${name} não aceitou a chave do aplicativo. Cole de novo em Lojas → Configurar → Trocar a chave.`);
+
 export const cents = (value) => Math.round((Number(value) || 0) * 100 + 1e-7) / 100;
 
 export function base64url(bytes) {
