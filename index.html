@@ -11,12 +11,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="The3dig">
-  <link rel="manifest" href="manifest.webmanifest?v=3.0.0">
+  <link rel="manifest" href="manifest.webmanifest?v=3.0.1">
   <link rel="apple-touch-icon" href="assets/icons/apple-180.png">
   <meta name="description" content="The3dig — ERP leve de vendas, estoque e marketplaces, sincronizado com Supabase em tempo real.">
   <title>The3dig — ERP</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Cpath d='M18 20h12v12H18zm16 0h12v12H34zM18 36h12v12H18zm16 0h12v12H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/style.css?v=3.0.0">
+  <link rel="stylesheet" href="assets/css/style.css?v=3.0.1">
 </head>
 <body class="auth-pending">
 
@@ -162,7 +162,7 @@
           <svg class="icon"><use href="#i-lock"/></svg>
         </button>
       </div>
-      <p class="sidebar-version">v3.0.0 · Lojas ligadas, fotos e anúncios</p>
+      <p class="sidebar-version">v3.0.1 · Lojas ligadas, fotos e anúncios</p>
     </aside>
 
     <!-- ================= CONTEÚDO ================= -->
@@ -879,18 +879,7 @@
           </label>
           <label class="field">
             <span>Categoria</span>
-            <select id="cashCategory">
-              <option>Venda</option>
-              <option>Saldo inicial</option>
-              <option>Aporte</option>
-              <option>Compra de estoque</option>
-              <option>Embalagem</option>
-              <option>Energia</option>
-              <option>Viagem</option>
-              <option>Imposto</option>
-              <option>Taxa de marketplace</option>
-              <option>Outros</option>
-            </select>
+            <select id="cashCategory"></select>
           </label>
         </div>
         <label class="field">
@@ -1104,33 +1093,33 @@
     })();
   </script>
   <script src="assets/vendor/supabase-2.120.1.min.js"></script>
-  <script src="assets/js/config.js?v=3.0.0"></script>
-  <script src="assets/js/store.js?v=3.0.0"></script>
-  <script src="assets/js/importer.js?v=3.0.0"></script>
-  <script src="assets/js/ui.js?v=3.0.0"></script>
-  <script src="assets/js/dialogs.js?v=3.0.0"></script>
-  <script src="assets/js/photos.js?v=3.0.0"></script>
-  <script src="assets/js/zip.js?v=3.0.0"></script>
-  <script src="assets/js/auth.js?v=3.0.0"></script>
-  <script src="assets/js/supabase-sync.js?v=3.0.0"></script>
-  <script src="assets/js/integrations.js?v=3.0.0"></script>
-  <script src="assets/js/alerts.js?v=3.0.0"></script>
-  <script src="assets/js/analytics.js?v=3.0.0"></script>
-  <script src="assets/js/sales.js?v=3.0.0"></script>
-  <script src="assets/js/reports.js?v=3.0.0"></script>
-  <script src="assets/js/nfe.js?v=3.0.0"></script>
-  <script src="assets/js/inventory.js?v=3.0.0"></script>
-  <script src="assets/js/purchases.js?v=3.0.0"></script>
-  <script src="assets/js/customers.js?v=3.0.0"></script>
-  <script src="assets/js/product-details.js?v=3.0.0"></script>
-  <script src="assets/js/listings.js?v=3.0.0"></script>
-  <script src="assets/js/bulk.js?v=3.0.0"></script>
-  <script src="assets/js/command.js?v=3.0.0"></script>
-  <script src="assets/js/app.js?v=3.0.0"></script>
+  <script src="assets/js/config.js?v=3.0.1"></script>
+  <script src="assets/js/store.js?v=3.0.1"></script>
+  <script src="assets/js/importer.js?v=3.0.1"></script>
+  <script src="assets/js/ui.js?v=3.0.1"></script>
+  <script src="assets/js/dialogs.js?v=3.0.1"></script>
+  <script src="assets/js/photos.js?v=3.0.1"></script>
+  <script src="assets/js/zip.js?v=3.0.1"></script>
+  <script src="assets/js/auth.js?v=3.0.1"></script>
+  <script src="assets/js/supabase-sync.js?v=3.0.1"></script>
+  <script src="assets/js/integrations.js?v=3.0.1"></script>
+  <script src="assets/js/alerts.js?v=3.0.1"></script>
+  <script src="assets/js/analytics.js?v=3.0.1"></script>
+  <script src="assets/js/sales.js?v=3.0.1"></script>
+  <script src="assets/js/reports.js?v=3.0.1"></script>
+  <script src="assets/js/nfe.js?v=3.0.1"></script>
+  <script src="assets/js/inventory.js?v=3.0.1"></script>
+  <script src="assets/js/purchases.js?v=3.0.1"></script>
+  <script src="assets/js/customers.js?v=3.0.1"></script>
+  <script src="assets/js/product-details.js?v=3.0.1"></script>
+  <script src="assets/js/listings.js?v=3.0.1"></script>
+  <script src="assets/js/bulk.js?v=3.0.1"></script>
+  <script src="assets/js/command.js?v=3.0.1"></script>
+  <script src="assets/js/app.js?v=3.0.1"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=3.0.0', { updateViaCache: 'none' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=3.0.1', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
