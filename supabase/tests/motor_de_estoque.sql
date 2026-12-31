@@ -108,7 +108,7 @@ begin
   assert (select status = 'cancelled' and stock_applied from public.sales where id = 'mercadolivre_TSTDEV'), 'fica marcada para conferir';
 
   -- Venda digitada com o número do carrinho: o pedido da loja reconhece.
-  insert into public.sales (id, sale_at, channel, channel_id, external_id, total, fulfillment) values ('tst_carrinho', now(), 'Mercado Livre', 'mercadolivre', 'TSTPACK', 20, 'novo');
+  insert into public.sales (id, sale_at, channel, channel_id, external_id, total, fulfillment, stock_applied) values ('tst_carrinho', now(), 'Mercado Livre', 'mercadolivre', 'TSTPACK', 20, 'novo', true);
   r := public.apply_order('{"channel":"mercadolivre","external_id":"TSTDOPACK","aliases":["TSTPACK"],"status":"paid","fulfillment":"enviado","items":[{"sku":"TST-A","qty":1,"unit_price":20}]}');
   assert r ->> 'result' = 'updated' and r ->> 'sale_id' = 'tst_carrinho' and (select stock from public.products where id = 'tst_a') = 7, 'pedido do carrinho não entra de novo';
 
@@ -140,7 +140,8 @@ begin
   r := public.apply_order('{"channel":"tiktok","external_id":"TSTPED4","status":"cancelled"}');
   assert (select stock from public.products where id = 'tst_a') = 5, 'histórico cancelado não devolve';
   r := public.apply_order('{"channel":"tiktok","external_id":"TSTPED5","status":"waiting","items":[{"sku":"TST-A","qty":1,"unit_price":20}]}');
-  assert r ->> 'result' = 'ignored', 'pedido não pago não entra';
+  assert r ->> 'result' = 'waiting' and not exists (select 1 from public.sales where external_id = 'TSTPED5'), 'pedido não pago não vira venda';
+  r := public.apply_order('{"channel":"tiktok","external_id":"TSTPED5","status":"cancelled"}');
 
   -- Mesmo pedido já lançado com outro nome (tarefa antiga, à mão): não repete.
   insert into public.sales (id, sale_at, channel, channel_id, external_id, total) values ('up_TSTPED6', now(), 'Shopee', 'shopee', 'TSTPED6', 10);
@@ -166,11 +167,14 @@ begin
   perform public.adjust_stock('TST-A', -1, 'venda', null);
   assert (select sync_state = 'pendente' and sync_attempts = 0 from public.marketplace_listings where id = 'mercadolivre:TST1'), 'nova mudança recomeça as tentativas';
 
-  -- Desconectar a loja mantém a lista para corrigir na mão; conectar troca pela lista da loja.
+  -- Desconectar a loja mantém a lista para corrigir na mão; conectar troca os digitados pela lista da loja.
+  update public.marketplace_listings set erp_sku = 'TST-B' where id = 'shopee:TST9';
   update public.marketplaces set api_connected = false where id = 'shopee';
   assert (select source from public.marketplace_listings where id = 'shopee:TST1') = 'manual', 'desconectou vira manual';
+  insert into public.marketplace_listings (id, channel, item_id, sku, title, source) values ('m_shopee_tst', 'shopee', 'TST1', 'TST-B', 'Digitado', 'manual');
   update public.marketplaces set api_connected = true where id = 'shopee';
-  assert not exists (select 1 from public.marketplace_listings where id = 'shopee:TST1'), 'conectou limpa os digitados';
+  assert not exists (select 1 from public.marketplace_listings where id = 'm_shopee_tst'), 'conectou limpa os digitados';
+  assert (select source = 'api' and sku = 'TST-B' from public.marketplace_listings where id = 'shopee:TST9'), 'o vínculo feito à mão continua depois de religar';
 
   -- 6. Aparelho com tela velha não grava estoque por cima --------------------------------------
   select user_id into v_user from public.erp_members limit 1;
@@ -275,4 +279,133 @@ begin
   reset role;
 
   raise notice 'motor de estoque: todos os testes passaram';
+end $$;
+
+-- Situações que já enganaram ERP grande: cada uma destas venderia sem ter ou sumiria com uma peça.
+do $$
+declare
+  r jsonb;
+  n integer;
+  v_user uuid;
+  v_far text;
+begin
+  insert into public.products (id, sku, name, cost, price, stock) values
+    ('tsr_a', 'TSR-A', 'Pomada', 5, 20, 3), ('tsr_b', 'TSR-B', 'Bola', 5, 20, 1), ('tsr_c', 'TSR-C', 'Escova', 5, 20, 5);
+  insert into public.products (id, sku, name, cost, price, kit) values ('tsr_k', 'TSR-K2', 'Kit 2 pomadas', 10, 35, '[{"sku":"TSR-A","qty":2}]');
+  update public.marketplaces set stock_cap = null, stock_reserve = 0, auto_stock = true, enabled = true, api_connected = true where id in ('mercadolivre', 'shopee');
+  insert into public.marketplace_listings (id, channel, item_id, sku, title, stock) values
+    ('mercadolivre:TSRB', 'mercadolivre', 'TSRB', 'TSR-B', 'Bola', 1), ('shopee:TSRB', 'shopee', 'TSRB', 'TSR-B', 'Bola', 1),
+    ('shopee:TSRK', 'shopee', 'TSRK', 'TSR-K2', 'Kit', 1), ('shopee:TSRC', 'shopee', 'TSRC', 'TSR-C', 'Escova', 5);
+  update public.marketplace_listings set next_try_at = now() + interval '1 hour' where item_id not like 'TSR%';
+
+  -- A última peça saiu e o aviso do anúncio chega antes do aviso da venda: não pode voltar a ficar à venda.
+  update public.marketplace_listings set stock = 0 where id = 'mercadolivre:TSRB';
+  assert (select sync_state = 'pendente' and wanted = 1 and next_try_at > now() + interval '4 minutes' from public.marketplace_listings where id = 'mercadolivre:TSRB'), 'espera a venda chegar antes de aumentar';
+  assert not exists (select 1 from public.next_listings_to_push(50) f where f.id = 'mercadolivre:TSRB'), 'não aumenta na hora';
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR1","status":"paid","items":[{"sku":"TSR-B","listing_id":"mercadolivre:TSRB","qty":1,"unit_price":20}]}');
+  assert (select sync_state = 'ok' and stock = 0 and wanted = 0 from public.marketplace_listings where id = 'mercadolivre:TSRB'), 'a venda chegou e a conta fechou';
+  assert (select wanted = 0 and sync_state = 'pendente' and next_try_at <= now() from public.marketplace_listings where id = 'shopee:TSRB'), 'baixar nas outras é na hora';
+
+  -- Pix ou boleto ainda não pago: a peça fica reservada nas outras lojas, inclusive a que está dentro do kit.
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR2","status":"waiting","items":[{"sku":"TSR-A","qty":2,"unit_price":20},{"sku":"TSR-C","qty":1,"unit_price":20},{"sku":"NAO-EXISTE","qty":1}]}');
+  assert (select wanted from public.marketplace_listings where id = 'shopee:TSRK') = 0 and (select wanted from public.marketplace_listings where id = 'shopee:TSRC') = 4, 'peça reservada some das outras lojas';
+  assert (select stock = 3 and reserved = 2 from public.products where id = 'tsr_a'), 'mas ainda não baixou';
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR2","status":"waiting","items":[{"sku":"TSR-C","qty":1,"unit_price":20}]}');
+  assert (select wanted from public.marketplace_listings where id = 'shopee:TSRK') = 1 and (select wanted from public.marketplace_listings where id = 'shopee:TSRC') = 4, 'a reserva acompanha o pedido';
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR2","status":"paid","items":[{"sku":"TSR-C","qty":1,"unit_price":20}]}');
+  assert (select stock from public.products where id = 'tsr_c') = 4 and (select wanted from public.marketplace_listings where id = 'shopee:TSRC') = 4, 'pagou: a reserva vira baixa, sem contar duas vezes';
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR3","status":"waiting","items":[{"sku":"TSR-K2","qty":1,"unit_price":35}]}');
+  assert (select wanted from public.marketplace_listings where id = 'shopee:TSRK') = 0, 'kit reserva as peças dele';
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR3","status":"cancelled"}');
+  assert (select wanted from public.marketplace_listings where id = 'shopee:TSRK') = 1 and (select sum(reserved) from public.products where id like 'tsr%') = 0, 'não pagou: solta';
+  -- A loja esqueceu de avisar que o boleto venceu: o relógio solta sozinho.
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR3B","at":"2020-01-01T10:00:00-03:00","status":"waiting","items":[{"sku":"TSR-A","qty":1,"unit_price":20}]}');
+  assert (select reserved from public.products where id = 'tsr_a') = 1, 'boleto sem resposta';
+  delete from erp.holds where ordered_at < now() - interval '7 days';
+  perform erp.count_holds();
+  assert (select reserved from public.products where id = 'tsr_a') = 0, 'boleto vencido solta a peça';
+
+  -- Outro programa anotou a venda antes, sem baixar: a loja chega depois e a baixa é feita uma vez.
+  insert into public.sales (id, sale_at, channel, channel_id, external_id, total, items) values
+    ('up_TSR4', now(), 'Mercado Livre', 'mercadolivre', 'TSRPACK4', 20, '[{"productId":"tsr_c","sku":"TSR-C","name":"Escova","qty":1,"unitPrice":20,"cost":5,"fees":4,"profit":11}]');
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR4","aliases":["TSRPACK4"],"status":"paid","fulfillment":"separado","items":[{"sku":"TSR-C","qty":1,"unit_price":20}]}');
+  assert r ->> 'result' = 'created' and r ->> 'sale_id' = 'up_TSR4', 'assume a venda que já estava anotada';
+  assert (select stock from public.products where id = 'tsr_c') = 3 and (select stock_applied and fulfillment = 'separado' from public.sales where id = 'up_TSR4'), 'e baixa o estoque';
+  assert (select amount = 16 from public.cash_entries where id = 'cx_up_TSR4'), 'e o dinheiro entra no A receber';
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR4","aliases":["TSRPACK4"],"status":"paid","items":[{"sku":"TSR-C","qty":1,"unit_price":20}]}');
+  assert r ->> 'result' = 'unchanged' and (select stock from public.products where id = 'tsr_c') = 3, 'uma vez só';
+
+  -- A loja diz que foi cancelado e que o pacote já tinha saído (o aviso de envio se perdeu).
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR5","status":"paid","items":[{"sku":"TSR-C","qty":1,"unit_price":20}]}');
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR5","status":"cancelled","fulfillment":"enviado"}');
+  assert (r ->> 'returning')::boolean and (select stock from public.products where id = 'tsr_c') = 2, 'o que já saiu não volta sozinho';
+
+  -- Trocou o código do produto: anúncio, pedido novo e cancelamento antigo continuam achando ele.
+  r := public.apply_order('{"channel":"shopee","external_id":"TSR6","status":"paid","items":[{"sku":"TSR-C","listing_id":"shopee:TSRC","qty":1,"unit_price":20}]}');
+  update public.products set sku = 'TSR-NOVO' where id = 'tsr_c';
+  assert (select sku = 'TSR-NOVO' and wanted = 1 from public.marketplace_listings where id = 'shopee:TSRC'), 'o anúncio acompanha o código novo';
+  r := public.apply_order('{"channel":"shopee","external_id":"TSR7","status":"paid","items":[{"sku":"TSR-C","listing_id":"shopee:TSRC","qty":1,"unit_price":20}]}');
+  assert r -> 'unknown' = '[]'::jsonb and (select stock from public.products where id = 'tsr_c') = 0, 'a loja ainda manda o código velho';
+  r := public.apply_order('{"channel":"shopee","external_id":"TSR6","status":"cancelled"}');
+  assert (select stock from public.products where id = 'tsr_c') = 1, 'cancelar venda antiga devolve a peça';
+
+  -- Loja fora do ar por horas: o erro aparece e o ERP continua tentando.
+  update public.marketplace_listings set stock = 9 where id = 'shopee:TSRC';
+  for n in 1..40 loop perform public.listing_pushed('shopee:TSRC', null, 'fora do ar'); end loop;
+  assert (select sync_state = 'erro' and next_try_at <= now() + interval '1 hour' from public.marketplace_listings where id = 'shopee:TSRC'), 'erro à vista, com hora para tentar de novo';
+  update public.marketplace_listings set next_try_at = now() where id = 'shopee:TSRC';
+  assert exists (select 1 from public.next_listings_to_push(50) f where f.id = 'shopee:TSRC'), 'não desiste';
+
+  -- Daqui para baixo, pelo aparelho da pessoa.
+  r := public.apply_order('{"channel":"mercadolivre","external_id":"TSR8","aliases":["TSRPACK8"],"status":"paid","items":[{"sku":"TSR-A","qty":1,"unit_price":20}]}');
+  select user_id into v_user from public.erp_members limit 1;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+
+  -- Digitou à mão o número do carrinho de um pedido que já entrou: nem venda, nem baixa, nem dinheiro em dobro.
+  insert into public.cash_entries (id, direction, status, amount, description, entry_date) values ('cx_tsr_mao', 'in', 'previsto', 16, 'Venda', current_date);
+  insert into public.sales (id, sale_at, channel, channel_id, external_id, total, stock_applied) values ('tsr_mao', now(), 'Mercado Livre', 'mercadolivre', 'TSRPACK8', 20, true);
+  insert into public.stock_movements (id, product_id, sku, delta, reason, ref, apply) values ('tsr_m1', 'tsr_a', 'TSR-A', -1, 'venda', 'tsr_mao', true);
+  assert (select stock from public.products where id = 'tsr_a') = 2, 'o número do carrinho também é reconhecido';
+  assert not exists (select 1 from public.sales where id = 'tsr_mao') and not exists (select 1 from public.cash_entries where id = 'cx_tsr_mao'), 'e não sobra dinheiro em dobro';
+
+  update public.products set reserved = 9, stock = 99 where id = 'tsr_a';
+  assert (select reserved = 0 and stock = 2 from public.products where id = 'tsr_a'), 'reserva e estoque não se digitam';
+
+  -- Contagem feita sem internet, que chega depois de uma venda.
+  insert into public.stock_movements (id, moved_at, product_id, sku, delta, set_to, reason, apply) values ('tsr_m2', now() - interval '3 hours', 'tsr_a', 'TSR-A', 0, 10, 'inventario', true);
+  assert (select stock from public.products where id = 'tsr_a') = 9, 'contou 10 e depois vendeu 1: tem 9';
+  insert into public.stock_movements (id, moved_at, product_id, sku, delta, set_to, reason, apply) values ('tsr_m3', now() - interval '4 hours', 'tsr_a', 'TSR-A', 0, 50, 'inventario', true);
+  assert (select stock from public.products where id = 'tsr_a') = 9, 'contagem mais velha não apaga a mais nova';
+
+  -- Venda feita em aparelho com o ERP antigo: ele não manda "stock_applied".
+  insert into public.sales (id, sale_at, channel, channel_id, external_id, total, items) values
+    ('tsr_v2', now(), 'Shopee', 'shopee', 'TSR9', 20, '[{"productId":"tsr_a","sku":"TSR-A","qty":2}]');
+  insert into public.stock_movements (id, product_id, sku, delta, reason, ref) values ('tsr_m4', 'tsr_a', 'TSR-A', -2, 'venda', 'tsr_v2');
+  assert (select stock_applied from public.sales where id = 'tsr_v2'), 'a venda sabe que segurou as peças';
+  -- Kit não se ajusta: quem muda é a peça.
+  insert into public.stock_movements (id, product_id, sku, delta, reason) values ('tsr_m5', 'tsr_k', 'TSR-K2', 5, 'ajuste');
+  assert (select stock from public.products where id = 'tsr_a') = 7, 'ajuste no kit não mexe nas peças';
+  reset role;
+
+  r := public.apply_order('{"channel":"shopee","external_id":"TSR9","status":"paid","items":[{"sku":"TSR-A","qty":2,"unit_price":10}]}');
+  assert r ->> 'result' = 'unchanged' and (select stock from public.products where id = 'tsr_a') = 7, 'pedido da loja não baixa de novo';
+  r := public.apply_order('{"channel":"shopee","external_id":"TSR9","status":"cancelled"}');
+  assert (select stock from public.products where id = 'tsr_a') = 9, 'a loja cancelou: volta';
+  set local role authenticated;
+  insert into public.stock_movements (id, product_id, sku, delta, reason, ref, apply) values ('tsr_m6', 'tsr_a', 'TSR-A', 2, 'cancelamento', 'tsr_v2', true);
+  assert (select stock from public.products where id = 'tsr_a') = 9, 'o aparelho cancelou também: não volta de novo';
+  assert (select not apply and note like '%já tinha voltado%' from public.stock_movements where id = 'tsr_m6'), 'e fica explicado no histórico';
+
+  -- Alguém com login mas sem acesso ao ERP.
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  begin
+    insert into public.stock_movements (id, product_id, sku, delta, reason, apply) values ('tsr_m7', 'tsr_k', 'TSR-K2', -1, 'venda', true);
+    v_far := 'passou';
+  exception when others then v_far := 'barrado';
+  end;
+  reset role;
+  assert v_far = 'barrado' and (select stock from public.products where id = 'tsr_a') = 9, 'quem não é do ERP não mexe no estoque pelo kit';
+
+  raise notice 'motor de estoque: situações difíceis passaram';
 end $$;
