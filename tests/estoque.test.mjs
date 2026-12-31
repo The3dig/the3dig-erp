@@ -94,6 +94,51 @@ test('venda feita sem internet entra depois, uma vez só', async () => {
   assert.equal(a.Sync.hasPendingPush(), false);
 });
 
+test('sem internet, contou e depois vendeu: chega ao banco na mesma ordem', async () => {
+  const { a, stock } = await shop([item('A')]);
+  a.Store.adjustStock(a.find('A').id, 9, 'inventario', '');
+  a.Store.registerSale({ channelId: 'loja', items: [{ productId: a.find('A').id, qty: 1, unitPrice: 30 }] });
+  await a.save();
+  assert.equal(stock('A'), 8);
+});
+
+test('venda feita enquanto outra está sendo enviada: a baixa nunca vai sem a venda', async () => {
+  const { server, a, stock } = await shop([item('A')]);
+  const sell = () => a.Store.registerSale({ channelId: 'loja', items: [{ productId: a.find('A').id, qty: 1, unitPrice: 30 }] });
+  sell();
+  let once = true;
+  server.before = async (method, table) => {
+    if (once && method === 'POST' && table === 'sales') {
+      once = false;
+      sell();
+    }
+  };
+  await a.save();
+  assert.equal(stock('A'), 3);
+  assert.deepEqual([...server.db.stock_movements.values()].map((m) => m.apply), [true, true, true]);
+});
+
+test('duas abas: a leitura de uma não apaga o que a outra acabou de fazer', async () => {
+  const { server, a, stock } = await shop([item('A')]);
+  let once = true;
+  server.before = async (method, table) => {
+    if (once && method === 'GET' && table === 'sales') {
+      once = false;
+      // A outra aba grava no mesmo aparelho e ainda não enviou.
+      const key = 'the3dig.erp.v1';
+      const data = JSON.parse(a.storage.get(key));
+      data.products[0].stock = 4;
+      data.movements.unshift({ ...data.movements[0], id: 'mv_outra_aba', delta: -1, setTo: null, reason: 'perda', at: new Date().toISOString() });
+      a.storage.set(key, JSON.stringify(data));
+      a.storage.set('the3dig.sync.pending', '1');
+      a.Sync._internals.onOtherTab({ key, newValue: a.storage.get(key) });
+    }
+  };
+  await a.Sync.autoPull();
+  assert.equal(stock('A'), 4);
+  assert.equal(a.find('A').stock, 4);
+});
+
 test('mudança feita durante uma leitura não se perde', async () => {
   const { server, a, stock } = await shop([item('A')]);
   server.storeOrder('shopee', 'P1', 'A', 1); // banco: 4
@@ -225,6 +270,23 @@ test('pedido digitado que já tinha entrado pela loja não baixa duas vezes', as
   assert.equal(a.find('A').stock, 4);
   assert.equal(a.Store.state.sales.length, 1);
   assert.match(a.Store.registerSale(sale).error, /já está no ERP/);
+
+  const id = server.storeOrder('mercadolivre', '2000001', 'A');
+  server.db.sales.get(id).aliases = ['2000009'];
+  await a.Sync.autoPull();
+  assert.match(a.Store.registerSale({ ...sale, channelId: 'mercadolivre', externalId: '2000009' }).error, /já está no ERP/, 'o número do carrinho é o mesmo pedido');
+});
+
+test('peça reservada para um pedido não pago: aparece e não se vende sem querer', async () => {
+  const { server, a } = await shop([item('A'), item('KIT', { stock: 0, kit: [{ sku: 'A', qty: 2 }] })]);
+  [...server.db.products.values()].find((p) => p.sku === 'A').reserved = 4;
+  await a.Sync.autoPull();
+  assert.deepEqual([a.find('A').stock, a.find('A').reserved, a.Store.freeStock(a.find('A')), a.Store.freeStock(a.find('KIT'))], [5, 4, 1, 0]);
+  const sale = { channelId: 'loja', items: [{ productId: a.find('A').id, qty: 2, unitPrice: 30 }] };
+  const out = a.Store.registerSale(sale);
+  assert.equal(out.needsConfirm, true);
+  assert.match(out.error, /A \(tem 1 e mais 4 reservadas, esperando pagamento, precisa de 2\)/);
+  assert.equal(a.Store.registerSale({ ...sale, allowNegative: true }).ok, true);
 });
 
 /* ---------- regras do aparelho, sem banco ---------- */

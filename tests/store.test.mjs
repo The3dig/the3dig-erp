@@ -68,6 +68,16 @@ test('segredos de marketplace nunca ficam no navegador', () => {
   assert.equal(cred.accessToken, '');
 });
 
+test('autorização vencida chega do servidor e some quando reconecta', () => {
+  const Store = freshStore();
+  const row = { id: 'mercadolivre', api_connected: true, enabled: true, commission_pct: 12.5, fixed_fee: 6.85 };
+  Store.applyRemoteMarketplaces([{ ...row, expired: true, last_error: 'venceu' }]);
+  Store.reload();
+  assert.equal(Store.state.marketplaces.mercadolivre.expired, true);
+  Store.applyRemoteMarketplaces([{ ...row, expired: false, last_error: null }]);
+  assert.equal(Store.state.marketplaces.mercadolivre.expired, false);
+});
+
 test('marketplace conectado pelo servidor aparece como conectado', () => {
   const Store = freshStore();
   Store.applyRemoteMarketplaces([{ id: 'mercadolivre', api_connected: true, enabled: true, commission_pct: 12.5, fixed_fee: 6.85, account: 'THE3DIG' }]);

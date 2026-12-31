@@ -18,7 +18,9 @@ function server(rpc = {}) {
   const clock = { at: Date.parse('2026-12-31T12:00:00Z') };
   const ml = fakeMercadoLivre({ clock: () => clock.at });
   const orders = [];
-  const db = fakeDb({ marketplaces: [{ id: 'mercadolivre', api_connected: false, enabled: false, last_error: null, last_poll: null, last_sync: null }] }, {
+  const db = fakeDb({
+    marketplaces: [{ id: 'mercadolivre', api_connected: false, enabled: false, last_error: null, expired: false, last_poll: null, last_sync: null }]
+  }, {
     apply_order: ({ p }) => {
       orders.push(JSON.parse(JSON.stringify(p)));
       return { result: p.status === 'paid' ? 'created' : 'ignored', sale_id: `mercadolivre_${p.external_id}`, unknown: [], short: [] };
@@ -153,15 +155,91 @@ test('pagamento que cai depois de ligar a loja baixa o estoque, mesmo com o pedi
   assert.deepEqual(s.orders.map((one) => [one.status, one.count_stock]), [['paid', true]]);
 });
 
-test('vendeu o que não tinha: confere o anúncio na hora, porque ele mostrava mais do que o ERP pensava', async () => {
-  const s = server({ apply_order: () => ({ result: 'created', sale_id: 'v1', unknown: [], short: ['POM'] }) });
+test('depois da venda, lê no anúncio quanto a loja mostra; se não der, manda a quantidade certa', async () => {
+  const s = server({ apply_order: ({ p }) => ({ result: p.status === 'paid' ? 'created' : p.status, sale_id: 'v1', unknown: [], short: ['POM'] }) });
   s.ml.addItem({ id: 'MLB1', title: 'Pomada', available_quantity: 1, attributes: sku('POM') });
   await s.connect();
+  const listing = () => s.db.tables.marketplace_listings[0];
   s.ml.items.get('MLB1').available_quantity = 9; // alguém mexeu direto na loja
   s.ml.sell({ id: 40, item: 'MLB1', qty: 2, at: new Date(s.clock.at + MINUTE).toISOString() });
   await s.notify(s.ml.notice('/orders/40'));
-  assert.equal(s.db.tables.marketplace_listings[0].stock, 7);
+  assert.equal(listing().stock, 7);
   assert.match(s.db.tables.integration_log.at(-1).message, /Pedido 40: vendeu sem ter em estoque/);
+
+  s.ml.sell({ id: 42, item: 'MLB1', status: 'payment_in_process', at: new Date(s.clock.at + MINUTE).toISOString() });
+  await s.notify(s.ml.notice('/orders/42'));
+  assert.equal(listing().stock, 6, 'esperando pagamento também sai do anúncio');
+
+  s.ml.unreadable.add('MLB1');
+  s.ml.sell({ id: 44, item: 'MLB1', at: new Date(s.clock.at + MINUTE).toISOString() });
+  await s.notify(s.ml.notice('/orders/44'));
+  assert.equal(listing().stock, null, 'não sabe quanto a loja mostra: o banco manda a quantidade certa');
+});
+
+test('cancelado: diz se o pacote já tinha saído', async () => {
+  const s = server();
+  s.ml.addItem({ id: 'MLB1', title: 'Pomada', available_quantity: 5 });
+  await s.connect();
+  s.ml.sell({ id: 60, item: 'MLB1', status: 'cancelled', shipment: { status: 'shipped' } });
+  s.ml.sell({ id: 62, item: 'MLB1', status: 'cancelled', shipment: { status: 'cancelled' } });
+  s.ml.calls.length = 0;
+  await s.notify(s.ml.notice('/orders/60'));
+  await s.notify(s.ml.notice('/orders/62'));
+  assert.deepEqual(s.orders.map((order) => [order.status, order.fulfillment]), [['cancelled', 'enviado'], ['cancelled', 'novo']]);
+  assert.equal(s.ml.calls.filter((call) => /costs|sla/.test(call)).length, 0, 'não pergunta o que não vai usar');
+});
+
+test('um pedido ou um anúncio com defeito não segura os outros', async () => {
+  let broken = true;
+  const seen = [];
+  const s = server({
+    apply_order: ({ p }) => {
+      if (p.external_id === '70' && broken) throw new Error('valor inválido');
+      seen.push(p.external_id);
+      return { result: 'unchanged', sale_id: 'v', unknown: [], short: [] };
+    }
+  });
+  ['MLB1', 'MLB2', 'MLB3'].forEach((id) => s.ml.addItem({ id, title: id, available_quantity: 5, attributes: sku(id) }));
+  await s.connect();
+  const tick = async () => { await s.act('tick', {}, { 'x-erp-ticket': 'bilhete' }); await s.settle(); };
+  s.clock.at += 2 * 60 * MINUTE;
+  s.ml.sell({ id: 70, item: 'MLB1' });
+  s.ml.sell({ id: 72, item: 'MLB1' });
+  s.ml.unreadable.add('MLB2');
+  s.ml.items.delete('MLB3');
+  const checked = s.market().last_sync;
+  await tick();
+  assert.deepEqual(seen, ['72']);
+  assert.match(s.market().last_error, /^O pedido 70 não entrou no ERP \(valor inválido\)/);
+  assert.notEqual(s.market().last_sync, checked, 'a conferência dos anúncios acontece mesmo assim');
+  assert.deepEqual(s.db.tables.marketplace_listings.map((row) => row.item_id), ['MLB1', 'MLB2'], 'o que não deu para ler fica; o que sumiu sai');
+
+  s.clock.at += 3 * 24 * 60 * MINUTE; // três dias depois ele não relê tudo desde o começo
+  await tick();
+  assert.equal(s.market().last_poll, new Date(s.clock.at - 24 * 60 * MINUTE).toISOString());
+  broken = false;
+  s.ml.orders.get('70').date_last_updated = new Date(s.clock.at).toISOString();
+  await tick();
+  assert.ok(seen.includes('70'), 'consertou: entra na volta seguinte');
+  assert.equal(s.market().last_error, null);
+});
+
+test('desligou e ligou no mesmo dia: a venda do intervalo baixa o estoque', async () => {
+  const s = server();
+  s.ml.addItem({ id: 'MLB1', title: 'Pomada', available_quantity: 5 });
+  await s.connect();
+  const again = async (minutes, id) => {
+    await s.act('disconnect', { channel: 'mercadolivre' });
+    s.clock.at += minutes * MINUTE;
+    s.ml.sell({ id, item: 'MLB1', at: new Date(s.clock.at - MINUTE).toISOString() });
+    const { url } = await s.act('connect', { channel: 'mercadolivre', returnUrl: ERP });
+    s.orders.length = 0;
+    await s.ask(`/retorno/mercadolivre?code=codigo-bom&state=${new URL(url).searchParams.get('state')}`);
+    await s.settle();
+    return s.orders.find((order) => order.external_id === String(id)).count_stock;
+  };
+  assert.equal(await again(60, 80), true);
+  assert.equal(await again(3 * 24 * 60, 82), false, 'ficou dias desligada: vale a contagem de quem cuidou à mão');
 });
 
 test('acesso vencido com dois atendimentos juntos: renova uma vez só', async () => {
@@ -190,8 +268,23 @@ test('a dona cancelou a autorização: mostra o motivo e para de insistir', asyn
   assert.equal(s.market().last_error, 'Mercado Livre: a autorização venceu. Toque em Conectar de novo.');
   assert.equal(s.db.tables.integration_log.filter((row) => row.kind === 'erro').length, 1, 'anota uma vez só');
 
+  assert.equal(s.market().expired, true, 'a tela mostra Conectar de novo');
+  const since = s.token().connected_at;
+
   assert.match(await s.connect(), /ok=1/);
-  assert.equal(s.market().last_error, null);
+  assert.deepEqual([s.market().last_error, s.market().expired], [null, false]);
+  assert.equal(s.token().connected_at, since, 'as vendas do período sem acesso contam');
+});
+
+test('tropeço da loja na hora de renovar não apaga a autorização', async () => {
+  const s = server();
+  await s.connect();
+  s.clock.at += 7 * 60 * MINUTE;
+  s.ml.noToken = 'invalid_client';
+  assert.equal((await s.act('sync', { channel: 'mercadolivre' })).status, 502);
+  assert.deepEqual([s.token().refresh_token, s.market().expired], ['renova-1', false]);
+  s.ml.noToken = null;
+  assert.equal((await s.act('sync', { channel: 'mercadolivre' })).ok, true);
 });
 
 test('manda a quantidade: todas as variações vão juntas e a recusa fica no anúncio', async () => {
