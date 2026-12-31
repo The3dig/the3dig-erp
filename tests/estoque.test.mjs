@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { makeBrowser } from './helpers/browser.mjs';
 import { fakeEngine } from './helpers/motor.mjs';
 
+const plain = (v) => JSON.parse(JSON.stringify(v));
 const item = (sku, extra = {}) => ({ sku, name: `Produto ${sku}`, cost: 10, price: 30, stock: 5, ...extra });
 
 /** Um aparelho com o ERP aberto, ligado ao banco falso. */
@@ -120,7 +121,7 @@ test('uma linha recusada não segura as outras nem apaga uma venda', async () =>
   b.Store.registerSale({ channelId: 'loja', items: [{ productId: b.find('A').id, qty: 1, unitPrice: 30 }] });
   const result = await b.save();
   assert.equal(result.ok, true);
-  assert.deepEqual(result.rejected.map((r) => r.label), ['Produto NOVO']);
+  assert.deepEqual(plain(result.rejected).map((r) => r.label), ['Produto NOVO']);
   assert.equal(stock('A'), 4, 'a venda entrou');
   await b.Sync.autoPull();
   assert.equal(b.find('NOVO').name, 'Criado no A');
@@ -149,7 +150,7 @@ test('vendeu sem ter: aparece negativo e no topo dos avisos', async () => {
   const result = await a.Sync.autoPull();
   assert.equal(a.find('A').stock, -1);
   assert.equal(result.newSales.length, 2);
-  assert.deepEqual(a.Store.stockAlerts().map((x) => `${x.product.sku}:${x.level}`), ['A:negativo', 'Z:zerado']);
+  assert.deepEqual(plain(a.Store.stockAlerts()).map((x) => `${x.product.sku}:${x.level}`), ['A:negativo', 'Z:zerado']);
   assert.equal(a.Store.inventorySummary().units, 0, 'negativo não diminui o total de peças');
 });
 
@@ -159,7 +160,7 @@ test('avisa venda nova e cancelada, mas não na primeira leitura nem quando o pe
   const b = await device(server);
   assert.equal(b.Store.state.sales.length, 1);
   const first = await a.Sync.autoPull();
-  assert.deepEqual(first.newSales.map((s) => s.externalId), ['777']);
+  assert.deepEqual(plain(first.newSales).map((s) => s.externalId), ['777']);
   assert.equal((await a.Sync.autoPull()).changed, false, 'nada novo: a tela nem precisa redesenhar');
 
   const sale = server.db.sales.get('mercadolivre_777');
@@ -197,7 +198,7 @@ test('aparelho novo não envia nada antes de ler o banco', async () => {
   server.calls.length = 0;
   await Sync.autoPush();
   assert.equal(server.calls.filter((c) => c.method === 'POST').length, 0);
-  assert.deepEqual(Store.state.products.map((p) => p.sku), ['A']);
+  assert.deepEqual(plain(Store.state.products).map((p) => p.sku), ['A']);
 });
 
 test('vendas de exemplo somem da tela mas ninguém apaga do banco', async () => {
@@ -207,7 +208,7 @@ test('vendas de exemplo somem da tela mas ninguém apaga do banco', async () => 
   assert.equal(a.Store.state.sales.length, 1, 'sem venda de verdade, o exemplo aparece');
   server.storeOrder('shopee', '1', 'A');
   await a.Sync.autoPull();
-  assert.deepEqual(a.Store.state.sales.map((s) => s.id), ['shopee_1']);
+  assert.deepEqual(plain(a.Store.state.sales).map((s) => s.id), ['shopee_1']);
   a.Store.stepStock(a.find('A').id, 1);
   await a.save();
   assert.equal(server.db.sales.has('s_demo'), true);
@@ -274,7 +275,7 @@ test('trocar o SKU acompanha nos kits', () => {
   const p = Store.saveProduct(item('POM')).product;
   const kit = Store.saveProduct(item('KIT', { kit: [{ sku: 'POM', qty: 2 }] })).product;
   Store.saveProduct({ ...p, sku: 'POM-9', stock: undefined });
-  assert.deepEqual(kit.kit, [{ sku: 'POM-9', qty: 2 }]);
+  assert.deepEqual(plain(kit.kit), [{ sku: 'POM-9', qty: 2 }]);
   assert.equal(kit.stock, 2);
 });
 
@@ -302,7 +303,7 @@ test('à venda × na prateleira: vendido e não enviado continua contado na prat
   const sale = Store.registerSale({ channelId: 'loja', items: [{ productId: kit.id, qty: 1, unitPrice: 50 }] }).sale;
   assert.equal(p.stock, 3);
   assert.equal(Store.reservations().get('POM'), 2);
-  assert.deepEqual(Store.salesToShip().map((s) => s.id), [sale.id]);
+  assert.deepEqual(plain(Store.salesToShip()).map((s) => s.id), [sale.id]);
   Store.setFulfillment(sale.id, 'enviado');
   assert.equal(Store.reservations().size, 0);
 });
