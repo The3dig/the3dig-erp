@@ -397,6 +397,27 @@ begin
   assert (select stock from public.products where id = 'tsr_a') = 9, 'o aparelho cancelou também: não volta de novo';
   assert (select not apply and note like '%já tinha voltado%' from public.stock_movements where id = 'tsr_m6'), 'e fica explicado no histórico';
 
+  -- Loja corrigida à mão: a venda digitada já baixou o anúncio na própria loja.
+  insert into public.marketplace_listings (id, channel, item_id, sku, title, stock, source, synced_at) values
+    ('m_tiktok_tsr', 'tiktok', 'TSRT', 'TSR-A', 'Anotado', 8, 'manual', now() - interval '1 hour');
+  insert into public.sales (id, sale_at, channel, channel_id, total, stock_applied, items) values
+    ('tsr_t1', now(), 'TikTok Shop', 'tiktok', 20, true, '[{"productId":"tsr_a","sku":"TSR-A","qty":2}]'),
+    ('tsr_t2', now() - interval '2 days', 'TikTok Shop', 'tiktok', 20, true, '[{"productId":"tsr_a","sku":"TSR-A","qty":5}]');
+  assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 6, 'desconta a venda nova do anúncio anotado, e só ela';
+  update public.sales set note = 'enviada de novo', stock_applied = true where id = 'tsr_t1';
+  assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 6, 'reenviar a venda não desconta de novo';
+  update public.sales set status = 'cancelled', stock_applied = false where id = 'tsr_t1';
+  assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 8, 'cancelou antes de enviar: a loja repôs';
+  insert into public.stock_movements (id, product_id, sku, delta, reason, ref, apply) values ('tsr_m8', 'tsr_a', 'TSR-A', -5, 'venda', 'tsr_t2', true);
+  update public.sales set status = 'cancelled' where id = 'tsr_t2';
+  perform public.settle_return('tsr_t2', true);
+  assert (select stock from public.marketplace_listings where id = 'm_tiktok_tsr') = 8, 'devolução depois do envio a loja não repõe';
+  insert into public.marketplace_listings (id, channel, item_id, sku, title, stock, source) values
+    ('m_tiktok_tsr2', 'tiktok', 'TSRT2', 'TSR-A', 'Anotado de novo', 5, 'manual');
+  insert into public.sales (id, sale_at, channel, channel_id, total, stock_applied, items) values
+    ('tsr_t3', now(), 'TikTok Shop', 'tiktok', 20, true, '[{"productId":"tsr_a","sku":"TSR-A","qty":1}]');
+  assert (select sum(stock) from public.marketplace_listings where id like 'm_tiktok_tsr%') = 13, 'dois anúncios do mesmo produto: a pessoa confere';
+
   -- Alguém com login mas sem acesso ao ERP.
   perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
   begin

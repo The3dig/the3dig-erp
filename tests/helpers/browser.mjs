@@ -15,6 +15,7 @@ export function makeBrowser({ fetch: fakeFetch, token = 'user-token' } = {}) {
   };
   const window = {
     localStorage,
+    location: { hash: '', origin: 'https://exemplo.github.io', pathname: '/erp/' },
     ERP_CONFIG: { supabaseUrl: 'https://exemplo.supabase.co', supabasePublishableKey: 'sb_publishable_test' },
     fetch: fakeFetch || (async () => { throw new Error('sem rede nos testes'); }),
     // Nada dispara sozinho nos testes: quem manda enviar ou ler é o teste.

@@ -188,9 +188,15 @@
 
   const isLinked = (listing) => listing.wanted !== null && listing.wanted !== undefined;
 
-  /** Loja mostrando uma quantidade diferente da certa. */
+  /**
+   * Loja mostrando uma quantidade que precisa de correção. Na loja corrigida à mão, mostrar um pouco
+   * menos não atrapalha: só pede quando mostra mais do que deveria (venderia sem ter) ou menos da
+   * metade (deixa de vender).
+   */
   function isWrong(listing) {
-    return isLinked(listing) && !listing.locked && listing.stock !== null && listing.stock !== listing.wanted;
+    if (!isLinked(listing) || listing.locked || listing.stock === null) return false;
+    if (listing.source === 'manual' && listing.stock <= listing.wanted) return listing.stock * 2 < listing.wanted;
+    return listing.stock !== listing.wanted;
   }
 
   function listingStats(channel) {
@@ -239,7 +245,7 @@
     await Sync().request('marketplace_listings?on_conflict=id', {
       method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify([{ ...entry, id, source: 'manual' }])
+      body: JSON.stringify([{ ...entry, id, source: 'manual', synced_at: new Date().toISOString() }])
     });
     await refreshListings();
   }
