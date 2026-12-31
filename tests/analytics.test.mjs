@@ -106,7 +106,7 @@ test('registrar venda baixa estoque, calcula lucro e desconto; cancelar devolve'
   assert.equal(p2.stock, 0);
 
   const ml = Store.registerSale({ channelId: 'mercadolivre', items: [{ productId: p1.id, qty: 1, unitPrice: 100 }] });
-  assert.equal(ml.sale.items[0].fees, 20.5, 'canal com taxa: 14% + R$ 6,50');
+  assert.equal(ml.sale.items[0].fees, 19.35, 'canal com taxa: 12,5% + R$ 6,85');
 
   const c = Store.cancelSale(r.sale.id);
   assert.equal(c.ok, true);

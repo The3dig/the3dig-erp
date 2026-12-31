@@ -120,3 +120,33 @@ test('compra: numeração PC- ignora números de nota fiscal', () => {
   const second = Store.savePurchase({ items: [{ sku: 'B', name: 'B', qty: 1, unitCost: 1 }] });
   assert.equal(second.purchase.number, 'PC-0001');
 });
+
+test('contagem da prateleira desconta o que já foi vendido e não saiu', () => {
+  const Store = freshStore();
+  const p = addProduct(Store, 'P-1', 10);
+  Store.registerSale({ channelId: 'mercadolivre', items: [{ productId: p.id, qty: 2, unitPrice: 50 }], fulfillment: 'novo' });
+  assert.equal(p.stock, 8);
+  assert.equal(Store.countShelf(p.id, 9, 'inventario').ok, true);
+  assert.equal(p.stock, 7, '9 na prateleira, 2 já têm dono');
+  assert.equal(Store.countShelf(p.id, 1.5, 'inventario').ok, false);
+});
+
+test('lista de separação mostra as peças do kit, não o kit', () => {
+  const Store = freshStore();
+  const pomada = addProduct(Store, 'POM', 10);
+  const kit = Store.saveProduct({ sku: 'POM-K2', name: 'Kit 2', price: 90, cost: 20, stock: 0, minStock: 0, kit: [{ sku: 'POM', qty: 2 }] }).product;
+  const sale = Store.registerSale({ channelId: 'loja', items: [{ productId: kit.id, qty: 3, unitPrice: 90 }] });
+  assert.equal(sale.ok, true);
+  assert.equal(pomada.stock, 4);
+  assert.deepEqual(plain(Store.pickingList([sale.sale.id])).map((i) => [i.sku, i.qty]), [['POM', 6]]);
+});
+
+test('dinheiro da loja é esperado 15 dias depois da venda', () => {
+  const Store = freshStore();
+  const p = addProduct(Store, 'D-1', 5);
+  const at = new Date(2026, 11, 10, 12).toISOString();
+  const { sale } = Store.registerSale({ channelId: 'shopee', at, cash: 'previsto', items: [{ productId: p.id, qty: 1, unitPrice: 50 }] });
+  const entry = Store.state.cashEntries.find((item) => item.id === `cx_${sale.id}`);
+  assert.equal(entry.status, 'previsto');
+  assert.equal(entry.entryDate, '2026-12-25');
+});

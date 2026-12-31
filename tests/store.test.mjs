@@ -13,11 +13,16 @@ function freshStore() {
 test('margem: comissão % + tarifa fixa', () => {
   const Store = freshStore();
   const m = Store.priceMargin(100, 40, 'mercadolivre');
-  // Padrão ML: 14% + R$ 6,50
-  assert.equal(m.commission, 14);
-  assert.equal(m.totalFees, 20.5);
-  assert.equal(m.profit, 39.5);
-  assert.equal(m.marginPct, 39.5);
+  // Padrão ML: 12,5% + R$ 6,85
+  assert.equal(m.commission, 12.5);
+  assert.equal(m.totalFees, 19.35);
+  assert.equal(m.profit, 40.65);
+  assert.equal(m.marginPct, 40.65);
+
+  // A margem usa a mesma faixa de preço do simulador de compra.
+  assert.equal(Store.priceMargin(28.9, 9.98, "tiktok").totalFees, 8.62); // 16% + R$ 4
+  assert.equal(Store.priceMargin(60, 20, "tiktok").totalFees, 13.2);     // 12% + R$ 6
+  assert.equal(Store.priceMargin(90, 20, "shopee").totalFees, 28.6);     // 14% + R$ 16
 });
 
 test('importar planilha (mesclar) atualiza SKU existente sem quebrar', () => {
@@ -102,4 +107,39 @@ test('vale a pena comprar: lucro por canal e % sobre o custo pago', () => {
   assert.equal(Store.purchaseQuote({ cost: 20, price: 90 }, 'shopee').totalFees, 28.6);
   assert.match(Store.purchaseQuote({ cost: 20, price: 90 }, 'mercadolivre').note, /Frete/);
   assert.equal(Store.purchaseQuote({ cost: 9, price: 9 }, 'whatsapp').verdict, 'loss');
+});
+
+test('taxa da loja acompanha o preço; venda direta não tem taxa', () => {
+  const Store = freshStore();
+  assert.equal(Store.feeAmount('mercadolivre', 29.9), 10.59);
+  assert.equal(Store.feeAmount('amazon', 14.9), 4.24);
+  assert.equal(Store.feeAmount('magalu', 23.9), 9.78);
+  assert.equal(Store.feeAmount('shopee', 85), 27.9);
+  assert.equal(Store.feeAmount('whatsapp', 50), 0);
+  assert.equal(Store.feeAmount('mercadolivre', 0), 0);
+  assert.equal(Store.feeAmount('mercadolivre', NaN), 0);
+});
+
+test('mudou a comissão: refaz a taxa sem mexer no preço', () => {
+  const Store = freshStore();
+  Store.saveProduct({
+    sku: 'T-1', name: 'Teste', price: 20, cost: 5, stock: 1, minStock: 0,
+    channelPrices: { shopee: { price: 20, fees: 8.5 }, whatsapp: { price: 18, fees: 0 } }
+  });
+  Store.saveMarketplace('shopee', { fees: { commissionPct: 10, fixedFee: 4 } });
+  assert.equal(Store.recalcFees('shopee'), 1);
+  assert.deepEqual({ ...Store.findBySku('T-1').channelPrices.shopee }, { price: 20, fees: 6 });
+  assert.equal(Store.recalcFees('shopee'), 0, 'já estava certo');
+  assert.equal(Store.recalcFees('magalu'), 0, 'sem preço nela, nada muda');
+});
+
+test('centavos: meio centavo sobe, como na planilha e no banco', () => {
+  const { utils } = makeBrowser().window.ERP;
+  assert.equal(utils.round2(2.235), 2.24);
+  assert.equal(utils.round2(1.005), 1.01);
+  assert.equal(utils.round2(-1.005), -1.01);
+  assert.equal(utils.round2(10.594), 10.59);
+  assert.equal(utils.round2(-0.001), 0);
+  assert.equal(utils.round2(1234567.891), 1234567.89);
+  assert.equal(utils.round2('x'), 0);
 });
