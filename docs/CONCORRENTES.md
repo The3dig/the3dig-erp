@@ -1,73 +1,44 @@
-# The3dig ERP × concorrentes (Bling, Tiny/Olist, Omie, UpSeller)
+# The3dig ERP × Bling, Tiny/Olist, Omie, UpSeller
 
-Levantamento feito a partir de material público (sites, blogs e páginas de apps dos
-próprios fornecedores e comparativos). Nada de código, layout ou marca de terceiros foi
-copiado: a lista abaixo é de **funcionalidades** que o mercado considera padrão, e cada
-uma é implementada do nosso jeito.
+Levantamento em material público dos próprios fornecedores (dezembro de 2026). Nada de código,
+layout ou marca foi copiado: a lista é de **regras e funcionalidades**, feitas do nosso jeito.
 
-Fontes principais: blog do Bling (funcionalidades, marketplaces, concorrentes), página do
-ERP da Olist/Tiny na Shopify App Store, comparativos de ERPs para marketplace de 2026
-(GoSmarter, SuperFrete, Omie).
+## O que copiamos do jeito do Bling
 
-## Onde estamos
+| Regra | Aqui |
+|---|---|
+| Pedido segura a peça assim que nasce | baixa quando o pagamento é aprovado; não pago fica só anotado |
+| Estoque baixado uma vez por pedido | sim, pelo número do pedido ou do carrinho |
+| Cancelou, volta | sim; se já tinha sido enviado, pergunta antes |
+| Histórico que ninguém apaga (entrada, saída, balanço) | sim, com motivo e saldo antes/depois |
+| Kit vale o que der para montar com as peças | sim, calculado na hora |
+| Anúncio guarda o número da loja e o SKU | sim |
+| Anúncio sem produto e venda com SKU desconhecido ficam em uma fila | sim, com sugestão de produto parecido |
+| Toda mudança vai para todas as lojas | sim, em segundos |
+| Aviso repetido ou fora de ordem é ignorado | sim |
+| Fila de erros à vista | sim, em Anúncios |
 
-Legenda: ✅ temos · 🟡 parcial · ⬜ falta
+## O que temos a mais
 
-| Área | Funcionalidade | Bling / Tiny / Omie | The3dig |
-|---|---|---|---|
-| **Vendas** | Registrar venda manual (balcão, WhatsApp, redes sociais) | padrão | ✅ v2.1 |
-| | Lista de pedidos com filtros e exportação | padrão | ✅ v2.1 |
-| | Cancelamento com estorno de estoque | padrão | ✅ v2.1 |
-| | Status de expedição (novo → separado → enviado → entregue), em lote | padrão | ✅ v2.2 |
-| | Lista de separação (picking) impressa | padrão | ✅ v2.2 (etiquetas: ⬜) |
-| | Cadastro de clientes / histórico, recompra e inativos | padrão | ✅ v2.2 |
-| | PDV para loja física | Bling, Tiny | ⬜ |
-| **Marketplaces** | Pedidos do Mercado Livre entram sozinhos e baixam estoque | padrão | ✅ v2.1 |
-| | Estoque e preço do ERP enviados aos anúncios | padrão | ✅ v2.1 (ML) |
-| | Shopee, Amazon, Magalu, Shein, TikTok | Bling, Tiny | ⬜ (estrutura pronta) |
-| | Publicar anúncio em vários canais de uma vez | Bling, Tiny | ⬜ |
-| | Conciliação dos repasses do marketplace | Tiny, Omie | ⬜ |
-| **Estoque** | Estoque mínimo e alerta | padrão | ✅ |
-| | Previsão de ruptura e sugestão de compra | Tiny, Omie (relatórios) | ✅ v2.1 |
-| | Histórico de movimentações (kardex) e ajuste com motivo | padrão | ✅ v2.2 |
-| | Kits / composição de produtos | Bling, Tiny | ⬜ |
-| | Variações (cor, tamanho) | padrão | 🟡 só no ML |
-| | Vários depósitos | Bling, Tiny | ⬜ |
-| **Compras** | Fornecedores e pedido de compra (impressão/PDF) | padrão | ✅ v2.2 |
-| | Importar XML da nota de compra (entrada de estoque + custo médio) | padrão | ✅ v2.2 |
-| | Pedido de compra gerado pela sugestão de reposição | Tiny, Omie | ✅ v2.2 |
-| **Precificação** | Preço por canal com taxas e margem | Bling (básico) | ✅ (nosso ponto forte) |
-| | Simulação de lucro e concorrência | raro | ✅ (diferencial) |
-| **Financeiro** | Caixa, contas a pagar e a receber | padrão | ✅ |
-| | Lucro por canal e por período | padrão | ✅ v2.1 |
-| | DRE gerencial | Omie, Tiny | ✅ v2.2 |
-| | Conciliação bancária (OFX) | Omie, Tiny | ⬜ |
-| | Boletos e Pix de cobrança | Bling, Omie | ⬜ |
-| **Fiscal** | Emissão de NF-e / NFC-e | padrão | ⬜ (exige certificado A1 + API fiscal) |
-| **Relatórios** | Curva ABC | padrão | ✅ v2.1 |
-| | Estoque parado (capital imobilizado) | Tiny, Omie | ✅ v2.1 |
-| | Comparação com período anterior | padrão | ✅ v2.1 |
-| **Plataforma** | Usuários com login e permissões | padrão | 🟡 login sim, perfis não |
-| | Log de auditoria | Omie | 🟡 integrações e estoque (kardex) |
-| | Busca global (Ctrl+K) e painel de pendências | Bling, Tiny | ✅ v2.2 |
-| | App no celular | padrão | ✅ PWA instalável |
-| | Funciona offline | raro | ✅ (diferencial) |
+- Conferência automática dos anúncios de hora em hora: quantidade mexida direto na loja é corrigida.
+- Reserva e teto por loja.
+- Alerta "vendeu sem ter" na tela e no celular.
+- Subida de planilha + pasta de fotos de uma vez, casando foto e produto pelo código.
+- Lucro real por venda (tarifa, frete e custo), simulação de preço e preço por loja.
+- Funciona sem internet e não tem mensalidade.
 
-## Roteiro sugerido depois do lançamento
+## O que falta
 
-Feitos na v2.2: expedição + lista de separação, kardex, compras com XML da NF-e,
-clientes, DRE, busca global e pendências. Próximos, por impacto:
+| Área | Funcionalidade | Comentário |
+|---|---|---|
+| Lojas | Shopee, Magalu, Amazon | o servidor está pronto; falta o tradutor de cada uma e a liberação da loja |
+| Lojas | TikTok Shop | só com gerente de conta |
+| Lojas | Publicar anúncio novo pelo ERP | hoje o ERP corrige quantidade e preço dos que existem |
+| Vendas | Etiqueta de envio dentro do ERP | hoje se imprime na loja |
+| Financeiro | Conferir repasse das lojas; extrato do banco (OFX) | |
+| Fiscal | Emitir NF-e | exige certificado A1; o MEI emite pelo site do governo |
+| Produtos | Variações (cor, tamanho) | hoje cada uma é um SKU |
+| Usuários | Perfis (dono, expedição) | |
 
-1. **Shopee** (3–5 dias, depende da aprovação na Shopee Open Platform). Segundo canal mais usado.
-2. **Emissão de NF-e** (4–6 dias, via API fiscal como Focus NFe, NFE.io ou PlugNotas; exige certificado A1). Obrigatório para escalar com CNPJ.
-3. **Etiquetas de envio e status do Mercado Envios** puxado do ML para a expedição (2 dias).
-4. **Conciliação dos repasses do marketplace** (2–3 dias).
-5. **Kits e variações próprias** (2–3 dias).
-6. **Perfis de usuário (dono, operador, expedição)** (1–2 dias).
-7. **Conciliação bancária por OFX** (2 dias).
-
-## Diferenciais para manter
-
-O que os grandes não fazem bem e o The3dig já faz: precificação por canal com margem
-mínima e simulação contra concorrentes, interface rápida que funciona offline e custo
-zero de licença. Vale manter esse foco em **lucro real por venda**, e não só em faturamento.
+Fora do plano: várias empresas, produção, caixa de loja física, boletos, comissão de vendedor,
+controle por lote e vários depósitos.

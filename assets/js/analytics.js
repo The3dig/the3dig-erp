@@ -5,7 +5,7 @@
   'use strict';
 
   const DAY = 86400000;
-  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const round2 = (n) => Math.sign(n) * Math.round(Number((Math.abs(Number(n) || 0) * 100).toPrecision(13))) / 100 || 0;
   const upper = (s) => String(s || '').trim().toUpperCase();
   const costOf = (p) => round2(Math.max(0, Number(p.cost) || 0) + Math.max(0, Number(p.extraCost) || 0));
 
@@ -109,6 +109,24 @@
     });
   }
 
+  const isKit = (p) => Array.isArray(p.kit) && p.kit.length > 0;
+  /** Produto que se compra e se vende: kit não tem estoque próprio, e o que está fora de linha não se repõe. */
+  const isStocked = (p) => !isKit(p) && (!p.situation || p.situation === 'ativo');
+
+  /** Unidades que saíram da prateleira, por SKU. Kit vendido conta como as peças que estavam dentro. */
+  function piecesSold(products, sales) {
+    const kits = new Map((Array.isArray(products) ? products : []).filter(isKit).map((p) => [upper(p.sku), p.kit]));
+    const sold = new Map();
+    const add = (sku, qty) => sold.set(sku, (sold.get(sku) || 0) + qty);
+    sales.forEach((s) => (s.items || []).forEach((i) => {
+      const key = upper(i.sku);
+      const qty = Number(i.qty) || 0;
+      if (kits.has(key)) kits.get(key).forEach((part) => add(upper(part.sku), qty * (Number(part.qty) || 0)));
+      else if (key) add(key, qty);
+    }));
+    return sold;
+  }
+
   /**
    * Previsão de ruptura e sugestão de compra.
    * velocidade = unidades vendidas nos últimos `windowDays` / windowDays
@@ -121,22 +139,18 @@
     const leadTimeDays = opts.leadTimeDays == null ? 15 : opts.leadTimeDays;
     const coverDays = opts.coverDays == null ? 30 : opts.coverDays;
     const now = opts.now ? new Date(opts.now) : new Date();
-    const recent = inRange(sales, new Date(now.getTime() - windowDays * DAY), now);
-    const sold = new Map();
-    recent.forEach((s) => (s.items || []).forEach((i) => {
-      const key = upper(i.sku);
-      if (key) sold.set(key, (sold.get(key) || 0) + (Number(i.qty) || 0));
-    }));
+    const sold = piecesSold(products, inRange(sales, new Date(now.getTime() - windowDays * DAY), now));
     return (Array.isArray(products) ? products : [])
+      .filter(isStocked)
       .map((p) => {
         const units = sold.get(upper(p.sku)) || 0;
         const velocity = units / windowDays;
-        const stock = Math.max(0, Number(p.stock) || 0);
-        const daysLeft = velocity > 0 ? Math.floor(stock / velocity) : null;
+        const stock = Number(p.stock) || 0; // negativo = já vendido sem ter: entra na compra
+        const daysLeft = velocity > 0 ? Math.max(0, Math.floor(stock / velocity)) : null;
         const target = Math.ceil(velocity * (leadTimeDays + coverDays));
         const suggestion = velocity > 0 ? Math.max(0, target - stock) : 0;
         let risk = 'ok';
-        if (velocity > 0 && stock === 0) risk = 'ruptura';
+        if (velocity > 0 && stock <= 0) risk = 'ruptura';
         else if (daysLeft != null && daysLeft <= leadTimeDays) risk = 'critico';
         else if (daysLeft != null && daysLeft <= leadTimeDays + 7) risk = 'atencao';
         return {
@@ -161,11 +175,9 @@
     const opts = options || {};
     const days = opts.days || 60;
     const now = opts.now ? new Date(opts.now) : new Date();
-    const recent = inRange(sales, new Date(now.getTime() - days * DAY), now);
-    const soldSkus = new Set();
-    recent.forEach((s) => (s.items || []).forEach((i) => soldSkus.add(upper(i.sku))));
+    const sold = piecesSold(products, inRange(sales, new Date(now.getTime() - days * DAY), now));
     return (Array.isArray(products) ? products : [])
-      .filter((p) => Number(p.stock) > 0 && !soldSkus.has(upper(p.sku)))
+      .filter((p) => isStocked(p) && Number(p.stock) > 0 && !sold.has(upper(p.sku)))
       .map((p) => ({ id: p.id, sku: p.sku, name: p.name, stock: Number(p.stock), capital: round2(Number(p.stock) * costOf(p)) }))
       .sort((a, b) => b.capital - a.capital);
   }

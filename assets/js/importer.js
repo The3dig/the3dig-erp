@@ -9,6 +9,7 @@
 
   const HEADER_SYNONYMS = {
     name: ['nome', 'produto', 'nome do produto', 'descricao', 'descricao do produto', 'titulo', 'item'],
+    ean: ['ean', 'gtin', 'codigo de barras', 'cod de barras', 'codigo barras', 'cod barras'],
     sku: ['sku', 'codigo', 'cod', 'referencia', 'ref', 'id'],
     cost: ['custo', 'preco de custo', 'valor de custo', 'custo unitario', 'cost'],
     minStock: ['estoque minimo', 'minimo', 'min', 'min stock', 'qtd minima', 'quantidade minima'],
@@ -16,7 +17,9 @@
     price: ['preco', 'preco de venda', 'valor', 'valor de venda', 'preco venda', 'sale price'],
     competitionPrice: ['concorrencia', 'preco concorrencia', 'preco do concorrente', 'competitor', 'preco competitor'],
     competitionUrl: ['link concorrencia', 'url concorrencia', 'link do anuncio', 'url do anuncio', 'anuncio', 'url', 'link'],
-    channel: ['canal', 'marketplace', 'canal de venda']
+    channel: ['canal', 'marketplace', 'canal de venda'],
+    weight: ['peso', 'peso g', 'peso em gramas', 'peso bruto'],
+    dimensions: ['medidas', 'dimensoes', 'medidas da embalagem']
   };
 
   const POSITIONAL = {
@@ -181,17 +184,12 @@
     return market ? market.id : DEFAULT_CHANNEL;
   }
 
-  function makeSku(index, seen) {
-    let number = index;
-    let sku = `IMP-${String(number).padStart(4, '0')}`;
-    while (seen.has(sku)) {
-      number += 1;
-      sku = `IMP-${String(number).padStart(4, '0')}`;
-    }
-    return sku;
-  }
-
-  function parse(text) {
+  /**
+   * Texto da planilha → produtos. Célula vazia fica de fora do resultado, para não apagar o que o
+   * catálogo já tem. newSku(nome): código para a linha que veio sem.
+   */
+  function parse(text, options) {
+    const newSku = (options && options.newSku) || (() => '');
     const clean = String(text == null ? '' : text).replace(/^\uFEFF/, '').trim();
     if (!clean) {
       throw new Error('Cole os dados da planilha ou escolha um arquivo CSV.');
@@ -232,8 +230,12 @@
       }
 
       if (!sku) {
-        sku = makeSku(products.length + 1, seen);
-        warnings.push(`Linha ${line}: SKU vazio, gerado automaticamente como ${sku}.`);
+        sku = newSku(name);
+        if (!sku) {
+          skipped.push({ line, reason: 'Linha sem código (SKU).' });
+          return;
+        }
+        warnings.push(`Linha ${line}: sem código na planilha, usei ${sku}.`);
       }
 
       if (seen.has(sku)) {
@@ -241,6 +243,8 @@
         return;
       }
       seen.add(sku);
+
+      const cell = (key) => String(get(key) == null ? '' : get(key)).trim();
 
       const costRaw = get('cost');
       const costParsed = parseMoney(costRaw);
@@ -270,17 +274,24 @@
         ? competitionParsed
         : null;
 
+      const packaging = {};
+      const ean = cell('ean').replace(/\D/g, '');
+      if (ean) packaging.ean = ean;
+      if (cell('weight')) packaging.weight_g = cell('weight').replace(/\s*(g|gramas?)$/i, '');
+      if (cell('dimensions')) packaging.dimensions = cell('dimensions').slice(0, 300);
+
       products.push({
         line,
         name,
         sku,
-        cost,
-        stock,
-        minStock,
+        cost: cell('cost') ? cost : undefined,
+        stock: cell('stock') ? stock : undefined,
+        minStock: cell('minStock') ? minStock : undefined,
         price,
         competitionPrice,
-        competitionUrl: String(get('competitionUrl') == null ? '' : get('competitionUrl')).trim().slice(0, 500),
-        channel: channelFrom(get('channel'))
+        competitionUrl: cell('competitionUrl').slice(0, 500),
+        channel: cell('channel') ? channelFrom(get('channel')) : undefined,
+        packaging
       });
     });
 

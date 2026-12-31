@@ -3,11 +3,13 @@
 (function () {
   'use strict';
 
-  const { Store, utils } = window.ERP;
+  const { Store, Dialog, utils } = window.ERP;
   const $ = (sel, root) => (root || document).querySelector(sel);
   const esc = (v) => utils.escapeHtml(v);
   const money = (v) => utils.formatMoney(v);
   const toInput = (n) => String((Number(n) || 0).toFixed(2)).replace('.', ',');
+
+  const changed = () => window.ERP.App.renderAll();
 
   const ui = { tab: 'orders', status: 'open', query: '' };
   let draft = null; // pedido em edição no diálogo
@@ -15,12 +17,6 @@
   const restockPicks = new Map(); // productId -> qty
 
   const STATUS_TONE = { rascunho: 'gray', enviado: 'amber', recebido: 'green', cancelado: 'red' };
-
-  function changed() {
-    const app = window.ERP.App || {};
-    if (app.renderAll) app.renderAll();
-    if (app.queueAutoSync) app.queueAutoSync();
-  }
 
   function pill(status) {
     return `<span class="status-pill tone-${STATUS_TONE[status] || 'gray'}"><span class="dot"></span>${esc(Store.PURCHASE_STATUS[status] || status)}</span>`;
@@ -97,8 +93,8 @@
               <td class="nowrap"><strong>${esc(p.number)}</strong><div class="muted small">${esc(utils.formatDateTime(p.createdAt))}</div>${p.nfeKey ? '<div class="muted small">via NF-e</div>' : ''}</td>
               <td>${esc(p.supplierName || '—')}</td>
               <td>${p.items.slice(0, 4).map((i) => `${i.qty}× ${esc(i.name)}`).join('<br>')}${p.items.length > 4 ? `<div class="muted small">+${p.items.length - 4} item(ns)</div>` : ''}</td>
-              <td>${pill(p.status)}${p.receivedAt ? `<div class="muted small">${esc(utils.formatDateTime(p.receivedAt))}</div>` : ''}</td>
-              <td class="num">${money(p.total)}${p.freight ? `<div class="muted small">frete ${money(p.freight)}</div>` : ''}</td>
+              <td data-label="Situação">${pill(p.status)}${p.receivedAt ? `<div class="muted small">${esc(utils.formatDateTime(p.receivedAt))}</div>` : ''}</td>
+              <td class="num" data-label="Total">${money(p.total)}${p.freight ? `<div class="muted small">frete ${money(p.freight)}</div>` : ''}</td>
               <td class="num nowrap">
                 ${p.status === 'rascunho' || p.status === 'enviado' ? `
                   <button type="button" class="btn btn-primary btn-sm" data-purchase-receive="${esc(p.id)}">Receber</button>
@@ -135,10 +131,10 @@
             return `<tr>
               <td class="col-check"><input type="checkbox" data-restock-pick="${esc(c.id)}" data-qty="${c.suggestion}" ${picked ? 'checked' : ''} aria-label="Incluir ${esc(c.name)}"></td>
               <td>${esc(c.name)}<div class="muted small">${esc(c.sku)}</div></td>
-              <td class="num">${c.stock}</td><td class="num">${utils.formatNumber(c.perDay)}</td>
-              <td class="num">${c.daysLeft == null ? '—' : `${c.daysLeft} d`}</td>
-              <td class="num"><input class="qty-input" type="number" min="1" step="1" value="${qty}" data-restock-qty="${esc(c.id)}" aria-label="Quantidade de ${esc(c.name)}"></td>
-              <td class="num">${money(qty * unitCost(c.id))}</td>
+              <td class="num" data-label="Estoque">${c.stock}</td><td class="num" data-label="Vende por dia">${utils.formatNumber(c.perDay)}</td>
+              <td class="num" data-label="Dura">${c.daysLeft == null ? '—' : `${c.daysLeft} d`}</td>
+              <td class="num" data-label="Comprar"><input class="qty-input" type="number" min="1" step="1" value="${qty}" data-restock-qty="${esc(c.id)}" aria-label="Quantidade de ${esc(c.name)}"></td>
+              <td class="num" data-label="Custo">${money(qty * unitCost(c.id))}</td>
             </tr>`;
           }).join('')}</tbody>
         </table></div>
@@ -177,9 +173,9 @@
             return `<tr>
               <td><strong>${esc(s.name)}</strong>${s.doc ? `<div class="muted small">${esc(formatDoc(s.doc))}</div>` : ''}</td>
               <td>${[s.contact, s.phone, s.email].filter(Boolean).map(esc).join('<br>') || '—'}</td>
-              <td class="num">${s.leadTimeDays == null ? '—' : `${s.leadTimeDays} d`}</td>
-              <td class="num">${money(t.total)}<div class="muted small">${t.count} pedido(s)</div></td>
-              <td class="num">${t.last ? esc(utils.formatDateTime(t.last).split(' ')[0]) : '—'}</td>
+              <td class="num" data-label="Prazo">${s.leadTimeDays == null ? '—' : `${s.leadTimeDays} d`}</td>
+              <td class="num" data-label="Compras">${money(t.total)}<div class="muted small">${t.count} pedido(s)</div></td>
+              <td class="num" data-label="Última">${t.last ? esc(utils.formatDateTime(t.last).split(' ')[0]) : '—'}</td>
               <td class="num nowrap">
                 <button type="button" class="icon-btn" data-supplier-edit="${esc(s.id)}" aria-label="Editar fornecedor"><svg class="icon"><use href="#i-pencil"/></svg></button>
                 <button type="button" class="icon-btn danger" data-supplier-delete="${esc(s.id)}" aria-label="Excluir fornecedor"><svg class="icon"><use href="#i-trash"/></svg></button>
@@ -590,14 +586,35 @@
     changed();
   }
 
+  async function cancelPurchase(purchase) {
+    const answer = await Dialog.confirm({
+      title: 'Cancelar este pedido de compra?',
+      message: `${purchase.number}${purchase.supplierName ? ` · ${purchase.supplierName}` : ''}. O estoque não muda.`,
+      confirmLabel: 'Cancelar pedido',
+      tone: 'danger'
+    });
+    if (!answer) return;
+    Store.setPurchaseStatus(purchase.id, 'cancelado');
+    changed();
+  }
+
+  async function removeSupplier(supplier) {
+    const answer = await Dialog.confirm({
+      title: 'Excluir este fornecedor?',
+      message: `${supplier.name}. Os pedidos antigos continuam com o nome.`,
+      confirmLabel: 'Excluir',
+      tone: 'danger'
+    });
+    if (!answer) return;
+    Store.deleteSupplier(supplier.id);
+    changed();
+  }
+
   /* ------------------------------ eventos ------------------------------ */
 
   function bind() {
     document.body.insertAdjacentHTML('beforeend', dialogsHtml());
-    ['purchaseDialog', 'receiveDialog', 'supplierDialog'].forEach((id) => {
-      const d = document.getElementById(id);
-      d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-    });
+    ['#purchaseDialog', '#receiveDialog', '#supplierDialog'].forEach((id) => Dialog.closeOutside($(id)));
     $('#purchaseForm').addEventListener('submit', (e) => { e.preventDefault(); savePurchase(false); });
     $('#purchaseSaveReceive').addEventListener('click', () => savePurchase(true));
     $('#purchaseAddBtn').addEventListener('click', addProductLine);
@@ -665,10 +682,7 @@
       const cancel = t.closest('[data-purchase-cancel]');
       if (cancel) {
         const p = Store.state.purchases.find((x) => x.id === cancel.dataset.purchaseCancel);
-        if (p && window.confirm(`Cancelar o pedido ${p.number}? O estoque não é alterado.`)) {
-          Store.setPurchaseStatus(p.id, 'cancelado');
-          changed();
-        }
+        if (p) cancelPurchase(p);
         return;
       }
       if (t.closest('[data-supplier-new]')) { openSupplier(null); return; }
@@ -677,10 +691,7 @@
       const sDel = t.closest('[data-supplier-delete]');
       if (sDel) {
         const s = Store.state.suppliers.find((x) => x.id === sDel.dataset.supplierDelete);
-        if (s && window.confirm(`Excluir o fornecedor "${s.name}"? Os pedidos antigos continuam com o nome.`)) {
-          Store.deleteSupplier(s.id);
-          changed();
-        }
+        if (s) removeSupplier(s);
         return;
       }
       if (t.closest('[data-restock-all]')) {

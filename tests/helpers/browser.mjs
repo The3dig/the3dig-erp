@@ -17,6 +17,9 @@ export function makeBrowser({ fetch: fakeFetch, token = 'user-token' } = {}) {
     localStorage,
     ERP_CONFIG: { supabaseUrl: 'https://exemplo.supabase.co', supabasePublishableKey: 'sb_publishable_test' },
     fetch: fakeFetch || (async () => { throw new Error('sem rede nos testes'); }),
+    // Nada dispara sozinho nos testes: quem manda enviar ou ler é o teste.
+    setTimeout: () => 0,
+    clearTimeout: () => {},
     console
   };
   window.window = window;
@@ -24,6 +27,7 @@ export function makeBrowser({ fetch: fakeFetch, token = 'user-token' } = {}) {
     window,
     localStorage,
     console,
+    document: { readyState: 'loading', addEventListener() {} }, // telas não são desenhadas aqui
     fetch: (...args) => window.fetch(...args),
     setTimeout,
     clearTimeout,

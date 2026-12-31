@@ -2,34 +2,46 @@
 (function () {
   'use strict';
 
-  const { Store, utils } = window.ERP;
+  const { Store, Dialog, utils } = window.ERP;
   const $ = (sel, root) => (root || document).querySelector(sel);
   const esc = (v) => utils.escapeHtml(v);
   const money = (v) => utils.formatMoney(v);
 
-  function go(view) {
-    const btn = document.querySelector(`.nav-item[data-nav="${view}"]`);
-    if (btn) btn.click();
-  }
+  const go = (view) => window.ERP.App.navigate(view);
 
   /* ------------------------------ pendências ------------------------------ */
 
   function pendingItems() {
+    const { Analytics, Sales, Purchases, Listings, App } = window.ERP;
     const S = Store.state;
     const today = utils.dateKey(new Date());
-    const toShip = S.sales.filter((s) => s.status !== 'cancelled' && ['novo', 'separado'].includes(s.fulfillment));
-    const payable = (S.cashEntries || []).filter((e) => e.direction === 'out' && e.status === 'previsto' && e.entryDate <= today);
-    const receivable = (S.cashEntries || []).filter((e) => e.direction === 'in' && e.status === 'previsto' && e.entryDate <= today);
-    const openPurchases = (S.purchases || []).filter((p) => p.status === 'enviado' || p.status === 'rascunho');
-    const A = window.ERP.Analytics;
-    const restock = A ? A.stockCoverage(S.products, S.sales, { windowDays: 30, leadTimeDays: 15, coverDays: 30 })
-      .filter((c) => c.suggestion > 0 && (c.risk === 'ruptura' || c.risk === 'critico')) : [];
+    const toShip = Store.salesToShip();
+    const ready = toShip.filter((s) => s.fulfillment === 'separado').length;
+    const hurry = toShip.filter((s) => s.shipBy && new Date(s.shipBy) - Date.now() < 86400000).length;
+    const oversold = Store.stockAlerts().filter((alert) => alert.level === 'negativo');
+    const unlinked = S.sales.filter(Sales.isUnlinked);
+    const returning = S.sales.filter(Sales.isReturning);
+    const listings = Listings.counts();
+    const stuck = Object.values(S.marketplaces).filter((m) => m.apiConnected && m.enabled && m.lastError);
+    const due = (direction) => S.cashEntries.filter((e) => e.direction === direction && e.status === 'previsto' && e.entryDate <= today);
+    const total = (list, key) => money(list.reduce((sum, item) => sum + item[key], 0));
+    const payable = due('out');
+    const receivable = due('in');
+    const openPurchases = S.purchases.filter((p) => p.status === 'enviado' || p.status === 'rascunho');
+    const restock = Analytics.stockCoverage(S.products, S.sales, { windowDays: 30, leadTimeDays: 15, coverDays: 30 })
+      .filter((c) => c.suggestion > 0 && (c.risk === 'ruptura' || c.risk === 'critico'));
     return [
-      { key: 'ship', count: toShip.length, tone: 'blue', label: 'pedidos a enviar', sub: toShip.filter((s) => s.fulfillment === 'separado').length ? `${toShip.filter((s) => s.fulfillment === 'separado').length} já separados` : 'separe e despache', action: () => { go('sales'); window.ERP.Sales.showToShip && window.ERP.Sales.showToShip(); } },
-      { key: 'pay', count: payable.length, tone: 'red', label: 'contas a pagar vencidas ou hoje', sub: money(payable.reduce((s, e) => s + e.amount, 0)), action: () => go('cash') },
-      { key: 'receive', count: receivable.length, tone: 'amber', label: 'valores a receber atrasados', sub: money(receivable.reduce((s, e) => s + e.amount, 0)), action: () => go('cash') },
-      { key: 'restock', count: restock.length, tone: 'red', label: 'produtos para repor já', sub: 'acabam antes do fornecedor entregar', action: () => { go('purchases'); window.ERP.Purchases.showTab && window.ERP.Purchases.showTab('restock'); } },
-      { key: 'purchases', count: openPurchases.length, tone: 'gray', label: 'compras em aberto', sub: money(openPurchases.reduce((s, p) => s + p.total, 0)), action: () => { go('purchases'); window.ERP.Purchases.showTab && window.ERP.Purchases.showTab('orders'); } }
+      { key: 'stuck', count: stuck.length, tone: 'red', label: ['loja com problema', 'lojas com problema'], sub: (stuck[0] || {}).lastError, action: () => go('marketplaces') },
+      { key: 'oversold', count: oversold.length, tone: 'red', label: ['vendido sem ter no estoque', 'vendidos sem ter no estoque'], sub: 'compre para entregar ou cancele', action: () => App.showProducts('repor') },
+      { key: 'ship', count: toShip.length, tone: hurry ? 'red' : 'blue', label: ['pedido a enviar', 'pedidos a enviar'], sub: hurry ? `${hurry} com prazo até amanhã` : (ready ? `${ready} já ${ready === 1 ? 'separado' : 'separados'}` : 'separe e despache'), action: () => { go('sales'); Sales.showToShip(); } },
+      { key: 'unlinked', count: unlinked.length, tone: 'red', label: ['pedido sem produto', 'pedidos sem produto'], sub: 'diga qual é para baixar o estoque', action: () => { go('sales'); Sales.showOnly('unlinked'); } },
+      { key: 'returning', count: returning.length, tone: 'amber', label: ['cancelado depois de enviado', 'cancelados depois de enviados'], sub: 'a peça voltou para você?', action: () => { go('sales'); Sales.showOnly('returning'); } },
+      { key: 'listings', count: listings.errado, tone: 'amber', label: ['anúncio com quantidade errada', 'anúncios com quantidade errada'], sub: 'corrija antes que vendam', action: () => { go('listings'); Listings.show({ filter: 'errado' }); } },
+      { key: 'refused', count: listings.erro, tone: 'red', label: ['anúncio que a loja não deixou corrigir', 'anúncios que a loja não deixou corrigir'], sub: 'veja o motivo', action: () => { go('listings'); Listings.show({ filter: 'erro' }); } },
+      { key: 'pay', count: payable.length, tone: 'red', label: ['conta a pagar vencida ou hoje', 'contas a pagar vencidas ou hoje'], sub: total(payable, 'amount'), action: () => go('cash') },
+      { key: 'receive', count: receivable.length, tone: 'amber', label: ['valor a receber atrasado', 'valores a receber atrasados'], sub: total(receivable, 'amount'), action: () => go('cash') },
+      { key: 'restock', count: restock.length, tone: 'red', label: ['produto para repor já', 'produtos para repor já'], sub: 'acabam antes do fornecedor entregar', action: () => { go('purchases'); Purchases.showTab('restock'); } },
+      { key: 'purchases', count: openPurchases.length, tone: 'gray', label: ['compra em aberto', 'compras em aberto'], sub: total(openPurchases, 'total'), action: () => { go('purchases'); Purchases.showTab('orders'); } }
     ];
   }
 
@@ -43,7 +55,7 @@
         ${items.map((i) => `
           <button type="button" class="pending-item tone-${i.tone}" data-pending="${i.key}">
             <strong>${i.count}</strong>
-            <span>${esc(i.label)}<em>${esc(i.sub)}</em></span>
+            <span>${esc(i.label[i.count === 1 ? 0 : 1])}<em>${esc(i.sub)}</em></span>
             <svg class="icon"><use href="#i-chevron"/></svg>
           </button>`).join('')}
       </div>` : `
@@ -56,16 +68,18 @@
   let active = 0;
 
   const ACTIONS = [
-    { label: 'Registrar venda', hint: 'Vendas', icon: 'i-bag', run: () => { go('sales'); window.ERP.Sales.open(); } },
-    { label: 'Novo produto', hint: 'Produtos', icon: 'i-box', run: () => { go('products'); const b = document.getElementById('newProductBtn') || document.querySelector('[data-new-product]'); if (b) b.click(); } },
+    { label: 'Registrar venda por fora', hint: 'Vendas', icon: 'i-bag', run: () => window.ERP.Sales.open() },
+    { label: 'Novo produto', hint: 'Produtos', icon: 'i-box', run: () => window.ERP.App.openProduct() },
+    { label: 'Subir produtos e fotos em lote', hint: 'Produtos', icon: 'i-upload', run: () => go('bulk') },
     { label: 'Novo pedido de compra', hint: 'Compras', icon: 'i-truck', run: () => { go('purchases'); window.ERP.Purchases.openPurchase(null); } },
     { label: 'Importar XML da NF-e', hint: 'Compras', icon: 'i-file', run: () => { go('purchases'); document.getElementById('nfeFileInput').click(); } },
     { label: 'Novo cliente', hint: 'Clientes', icon: 'i-users', run: () => { go('customers'); window.ERP.Customers.open(null); } },
     { label: 'Novo lançamento no caixa', hint: 'Caixa', icon: 'i-chart', run: () => { go('cash'); const b = document.querySelector('[data-new-cash]'); if (b) b.click(); } },
-    { label: 'Pedidos a enviar', hint: 'Vendas', icon: 'i-truck', run: () => { go('sales'); window.ERP.Sales.showToShip && window.ERP.Sales.showToShip(); } },
+    { label: 'Pedidos a enviar', hint: 'Vendas', icon: 'i-truck', run: () => { go('sales'); window.ERP.Sales.showToShip(); } },
     { label: 'Sugestão de reposição', hint: 'Compras', icon: 'i-refresh', run: () => { go('purchases'); window.ERP.Purchases.showTab('restock'); } },
     { label: 'DRE e relatórios', hint: 'Relatórios', icon: 'i-trend', run: () => go('reports') },
-    { label: 'Marketplaces e Mercado Livre', hint: 'Canais', icon: 'i-store', run: () => go('marketplaces') }
+    { label: 'Anúncios nas lojas', hint: 'Lojas', icon: 'i-megaphone', run: () => go('listings') },
+    { label: 'Conectar lojas', hint: 'Lojas', icon: 'i-store', run: () => go('marketplaces') }
   ];
 
   const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -74,12 +88,12 @@
     const q = norm(query).trim();
     const out = [];
     const match = (text) => !q || norm(text).includes(q);
-    ACTIONS.filter((a) => match(`${a.label} ${a.hint}`)).slice(0, q ? 5 : 10)
+    ACTIONS.filter((a) => match(`${a.label} ${a.hint}`)).slice(0, q ? 5 : ACTIONS.length)
       .forEach((a) => out.push({ group: 'Ações', ...a }));
     if (q) {
-      Store.state.products.filter((p) => match(`${p.sku} ${p.name}`)).slice(0, 6).forEach((p) => out.push({
-        group: 'Produtos', icon: 'i-box', label: p.name, hint: `${p.sku} · estoque ${p.stock} · ${money(p.price)}`,
-        run: () => { go('products'); window.ERP.Inventory.open(p.id); }
+      Dialog.searchProducts(query).slice(0, 6).forEach((p) => out.push({
+        group: 'Produtos', icon: 'i-box', label: p.name, hint: `${p.sku} · ${p.stock} à venda`,
+        run: () => window.ERP.App.openProduct(p.id)
       }));
       (Store.state.customers || []).filter((c) => match(`${c.name} ${c.phone} ${c.email}`)).slice(0, 4).forEach((c) => out.push({
         group: 'Clientes', icon: 'i-users', label: c.name, hint: c.phone || c.email || '',
@@ -87,7 +101,7 @@
       }));
       Store.state.sales.filter((s) => match(`${s.externalId || ''} ${s.customerName} ${s.items.map((i) => i.sku).join(' ')}`)).slice(0, 4).forEach((s) => out.push({
         group: 'Vendas', icon: 'i-bag', label: `${s.channel} · ${money(s.total)}`, hint: `${utils.formatDateTime(s.at)}${s.customerName ? ` · ${s.customerName}` : ''}${s.externalId ? ` · pedido ${s.externalId}` : ''}`,
-        run: () => { go('sales'); window.ERP.Sales.search && window.ERP.Sales.search(s.externalId || s.customerName || s.items[0].sku); }
+        run: () => { go('sales'); window.ERP.Sales.search(s.externalId || s.customerName || s.items[0].sku); }
       }));
       (Store.state.purchases || []).filter((p) => match(`${p.number} ${p.supplierName}`)).slice(0, 3).forEach((p) => out.push({
         group: 'Compras', icon: 'i-truck', label: `${p.number} · ${p.supplierName || 'sem fornecedor'}`, hint: `${Store.PURCHASE_STATUS[p.status]} · ${money(p.total)}`,

@@ -38,6 +38,11 @@
     `;
 
     stack.appendChild(toast);
+    // Com uma janela aberta, só o que está na camada do topo aparece: refaz o empilhamento a cada aviso.
+    if (stack.showPopover) {
+      if (stack.matches(':popover-open')) stack.hidePopover();
+      stack.showPopover();
+    }
 
     while (stack.children.length > 4) {
       stack.firstElementChild.remove();
@@ -194,7 +199,17 @@
     }
   };
 
+  /** Foto do produto; sem foto (ou se ela não abrir), as iniciais do nome. */
+  function Thumb(product, size) {
+    // A miniatura tem o mesmo endereço da foto, com outro final (ver photos.js).
+    const photo = product.photoUrl
+      ? `<img src="${utils.escapeHtml(product.photoUrl.replace(/-g\.jpg(?=$|\?)/, '-p.jpg'))}" alt="" loading="lazy" decoding="async" crossorigin="anonymous" onerror="this.remove()">`
+      : '';
+    return `<span class="prod-avatar ${size || ''}" style="--h:${utils.hue(product.name)}">${utils.escapeHtml(utils.initials(product.name))}${photo}</span>`;
+  }
+
   window.ERP.Toast = Toast;
   window.ERP.Sound = Sound;
   window.ERP.Print = Print;
+  window.ERP.Thumb = Thumb;
 })();

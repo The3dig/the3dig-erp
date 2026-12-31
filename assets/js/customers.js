@@ -2,19 +2,14 @@
 (function () {
   'use strict';
 
-  const { Store, utils } = window.ERP;
+  const { Store, Dialog, utils } = window.ERP;
   const $ = (sel, root) => (root || document).querySelector(sel);
   const esc = (v) => utils.escapeHtml(v);
   const money = (v) => utils.formatMoney(v);
   const DAY = 86400000;
+  const changed = () => window.ERP.App.renderAll();
 
   const ui = { query: '', sort: 'total', segment: 'all' };
-
-  function changed() {
-    const app = window.ERP.App || {};
-    if (app.renderAll) app.renderAll();
-    if (app.queueAutoSync) app.queueAutoSync();
-  }
 
   function segmentOf(c) {
     if (!c.orders) return 'novo';
@@ -81,11 +76,11 @@
             <tr>
               <td><strong>${esc(c.name)}</strong>${c.city ? `<div class="muted small">${esc(c.city)}</div>` : ''}</td>
               <td>${[c.phone ? `<a href="https://wa.me/${esc(waNumber(c.phone))}" target="_blank" rel="noopener">${esc(c.phone)}</a>` : '', c.email ? esc(c.email) : ''].filter(Boolean).join('<br>') || '<span class="muted">—</span>'}</td>
-              <td><span class="status-pill tone-${SEGMENT_TONE[c.segment]}"><span class="dot"></span>${SEGMENT_LABEL[c.segment]}</span></td>
-              <td class="num">${c.orders}</td>
-              <td class="num">${money(c.total)}</td>
-              <td class="num">${c.orders ? money(c.ticket) : '—'}</td>
-              <td class="num nowrap">${c.lastAt ? esc(utils.formatDateTime(c.lastAt).split(' ')[0]) : '—'}</td>
+              <td data-label="Segmento"><span class="status-pill tone-${SEGMENT_TONE[c.segment]}"><span class="dot"></span>${SEGMENT_LABEL[c.segment]}</span></td>
+              <td class="num" data-label="Pedidos">${c.orders}</td>
+              <td class="num" data-label="Total">${money(c.total)}</td>
+              <td class="num" data-label="Ticket">${c.orders ? money(c.ticket) : '—'}</td>
+              <td class="num nowrap" data-label="Última compra">${c.lastAt ? esc(utils.formatDateTime(c.lastAt).split(' ')[0]) : '—'}</td>
               <td class="num nowrap">
                 <button type="button" class="icon-btn" data-customer-edit="${esc(c.id)}" aria-label="Editar cliente"><svg class="icon"><use href="#i-pencil"/></svg></button>
                 <button type="button" class="icon-btn danger" data-customer-delete="${esc(c.id)}" aria-label="Excluir cliente"><svg class="icon"><use href="#i-trash"/></svg></button>
@@ -180,6 +175,18 @@
     changed();
   }
 
+  async function remove(customer) {
+    const answer = await Dialog.confirm({
+      title: 'Excluir este cliente?',
+      message: `${customer.name}. As vendas continuam com o nome.`,
+      confirmLabel: 'Excluir',
+      tone: 'danger'
+    });
+    if (!answer) return;
+    Store.deleteCustomer(customer.id);
+    changed();
+  }
+
   function exportCsv() {
     const rows = [['Nome', 'Telefone', 'E-mail', 'CPF/CNPJ', 'Cidade', 'Pedidos', 'Total', 'Última compra']];
     Store.customerStats().forEach((c) => rows.push([
@@ -197,7 +204,7 @@
   function bind() {
     document.body.insertAdjacentHTML('beforeend', dialogHtml());
     const dialog = $('#customerDialog');
-    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+    Dialog.closeOutside(dialog);
     $('#customerForm').addEventListener('submit', save);
     document.addEventListener('click', (e) => {
       const t = e.target.closest ? e.target : null;
@@ -209,10 +216,7 @@
       const del = t.closest('[data-customer-delete]');
       if (del) {
         const c = Store.state.customers.find((x) => x.id === del.dataset.customerDelete);
-        if (c && window.confirm(`Excluir o cliente "${c.name}"? As vendas continuam com o nome.`)) {
-          Store.deleteCustomer(c.id);
-          changed();
-        }
+        if (c) remove(c);
       }
     });
     document.addEventListener('change', (e) => {

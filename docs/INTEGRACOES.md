@@ -1,99 +1,102 @@
-# Integração com o Mercado Livre
+# Lojas ligadas ao ERP
 
-O que a integração faz:
+O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 
-- **Conectar**: login oficial no Mercado Livre (OAuth com PKCE). O token fica só no servidor.
-- **Sincronizar**: traz todos os anúncios (com variações) e os pedidos. Cada pedido pago
-  vira uma venda no ERP, com custo, tarifa do ML e lucro, e **baixa o estoque uma única vez**.
-  Pedido cancelado estorna o estoque.
-- **Pedido em tempo real**: o webhook recebe o aviso do ML e lança a venda na hora.
-- **Enviar estoque / estoque + preços**: o ERP mostra a lista de mudanças e pede confirmação
-  antes de alterar os anúncios. Anúncios Full (fulfillment) são ignorados no estoque.
+## O que acontece sozinho
 
-Regras importantes:
+- **Vendeu**: a loja avisa, o ERP lê o pedido, registra a venda (com tarifa, frete e lucro),
+  baixa o estoque **uma vez só** e corrige a quantidade em todos os anúncios, de todas as lojas.
+- **Cancelou antes de enviar**: a peça volta ao estoque na hora.
+- **Cancelou depois de enviar**: o ERP pergunta "a peça voltou?" antes de pôr de volta.
+- **Comprou e ainda não pagou** (Pix, boleto): a peça fica **reservada**. As outras lojas já mostram
+  uma a menos; se não pagar, ela volta à venda.
+- **Vendeu sem ter**: aviso vermelho no ERP e no celular.
+- **Autorização vencida**: aviso no celular e o botão **Conectar de novo**. As vendas do período sem
+  acesso entram, e baixam o estoque, assim que a loja volta.
+- **Aviso perdido**: de minuto em minuto o banco acorda o servidor; os pedidos são buscados a cada
+  poucos minutos, e anúncios e pedidos em aberto são conferidos de hora em hora.
 
-- O vínculo é pelo **SKU**: atributo *SKU* do anúncio (SELLER_SKU) ou *código do vendedor*.
-  Anúncios sem SKU igual ao do ERP aparecem como "sem SKU no ERP".
-- Pedidos **anteriores à conexão** entram como venda, mas **não** baixam estoque
-  (o estoque do ERP já refletia essas vendas).
-- Com o canal **pausado** (chave no cartão), pedidos novos entram como venda sem baixar estoque.
-- O preço enviado é o do canal Mercado Livre na precificação do produto.
+## Regras
 
-## 1. Criar o app no Mercado Livre (10 min)
+- O vínculo é pelo **SKU** do anúncio. Anúncio sem SKU (ou com SKU que o ERP não conhece) aparece em
+  **Anúncios → Sem produto**: escolha o produto e o vínculo fica guardado.
+- Pedidos **pagos antes de ligar a loja** entram como histórico e **não** mexem no estoque.
+- **Reserva** e **teto** por loja (em Lojas → Configurar): guardar 1 peça, ou mostrar no máximo 8.
+- Anúncio no estoque da própria loja (Full) ou em revisão não é alterado.
+- O preço só muda quando alguém toca em **Mandar os preços do ERP**.
 
-1. Acesse https://developers.mercadolivre.com.br → **Minhas aplicações → Criar aplicação**
-   (com a conta da loja).
-2. Preencha:
-   - **URI de redirect**: `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-auth`
-   - **Escopos**: leitura e escrita (*read*, *write*) e *offline_access*.
-   - **Tópicos de notificação**: *Orders* (orders_v2) e *Items*.
-   - **URL de retorno de notificações**: `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-webhook`
-   - **PKCE**: pode deixar ligado.
-3. Guarde o **App ID** e a **Secret Key**. Não cole esses valores em chat nem no código.
+## Como o código está dividido
 
-## 2. Configurar os segredos das funções
-
-Supabase → **Edge Functions → Secrets** (ou pela CLI `supabase secrets set`):
-
-| Nome | Valor |
+| Arquivo | O que faz |
 |---|---|
-| `ML_CLIENT_ID` | App ID do passo 1 |
-| `ML_CLIENT_SECRET` | Secret Key do passo 1 |
-| `ML_REDIRECT_URI` | `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-auth` |
-| `APP_URL` | endereço do ERP, ex.: `https://the3dig.github.io/the3dig-erp/` |
-| `CRON_SECRET` | uma senha longa aleatória (só se for usar o agendamento) |
+| `supabase/functions/lojas/nucleo.js` | Portas, login, acesso às lojas, filas e rotinas. Igual para todas |
+| `supabase/functions/lojas/mercadolivre.js` | Só traduz o jeito do Mercado Livre |
+| `supabase/functions/lojas/avisos.js` | Aviso de venda no celular, sem serviço pago |
+| `supabase/migrations/20261231000000_motor_de_estoque.sql` | O motor: quem baixa, devolve e calcula é o banco |
 
-`SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` já existem automaticamente nas funções.
+Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`.
 
-## 3. Publicar as funções
+## Publicar o servidor
 
-Com a [CLI do Supabase](https://supabase.com/docs/guides/cli):
+Funções no Supabase: `lojas` (tudo) e os atalhos `ml-auth` e `ml-webhook` (endereços que já estão
+cadastrados no aplicativo do Mercado Livre). As três ficam com **Verify JWT desligado**, como em
+`supabase/config.toml`: a própria função confere quem está chamando.
 
 ```bash
-supabase login
-supabase link --project-ref rwjheemokriawyxzkinj
-supabase functions deploy ml-auth ml-sync ml-webhook
+supabase functions deploy lojas ml-auth ml-webhook --project-ref rwjheemokriawyxzkinj
 ```
 
-`supabase/config.toml` já desliga a verificação automática de JWT dessas funções: elas
-conferem o login por conta própria, e o retorno do OAuth e o webhook chegam sem token.
+Sem a CLI, pelo painel: Edge Functions → Deploy a new function → Via Editor.
 
-## 4. Conectar
+O relógio de 1 minuto usa as extensões `pg_cron` e `pg_net`, que a migração liga.
 
-No ERP: **Marketplaces → Mercado Livre → Conectar**, autorize no site do ML e, de volta
-ao ERP, clique em **Sincronizar**.
+## Cada loja
 
-## 5. (Opcional) Sincronização agendada
+### Mercado Livre — pronta
 
-O webhook já lança os pedidos na hora. Como rede de segurança, dá para rodar a
-sincronização a cada 30 minutos. No SQL Editor (ative antes as extensões `pg_cron` e
-`pg_net` em Database → Extensions), trocando `SEU_CRON_SECRET`:
+As chaves do aplicativo já estão no servidor (`ML_CLIENT_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`).
+No ERP: **Lojas → Mercado Livre → Conectar** e autorize com a conta da loja. A autorização vale
+6 meses parada; usando, ela se renova sozinha.
+
+No aplicativo (developers.mercadolivre.com.br → Minhas aplicações):
+
+- Retorno: `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-auth`
+- Avisos: `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-webhook`, tópicos
+  *orders_v2*, *items* e *shipments*
+- Permissões: leitura, escrita e acesso offline
+
+### Shopee — depende de aprovação
+
+Exige CNPJ e pelo menos 1 venda concluída nos últimos 30 dias. Em open.shopee.com, cadastro
+"Registered Business Seller" e aplicativo "Seller In House System"; a aprovação leva de 1 a 2 dias.
+A chave do aplicativo vence em 180 dias e a autorização em 365.
+
+### Magalu — depende do login da empresa
+
+Aplicativo criado com a conta PJ da loja. O pedido traz os valores já com o desconto do Magalu.
+
+### Amazon — só no plano Profissional
+
+A Amazon só libera a API para o plano Profissional, e a aprovação passa de 2 semanas. A chave vence
+em 180 dias.
+
+### TikTok Shop — sem ligação por enquanto
+
+O TikTok só libera para lojas com gerente de conta. Enquanto isso os anúncios ficam anotados à mão em
+**Anúncios**, e o ERP mostra qual quantidade corrigir em cada um.
+
+## Se algo der errado
+
+Tudo que o servidor faz de importante fica anotado por 90 dias:
 
 ```sql
-select cron.schedule(
-  'ml-sync-30min',
-  '*/30 * * * *',
-  $$
-  select net.http_post(
-    url := 'https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-sync',
-    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'SEU_CRON_SECRET'),
-    body := '{"action":"cron"}'::jsonb
-  );
-  $$
-);
+select created_at, channel, kind, message, detail
+from public.integration_log order by created_at desc limit 50;
 ```
 
-## Diagnóstico
-
-Tudo que as integrações fazem fica registrado em `public.integration_log`:
-
-```sql
-select created_at, kind, message, detail from public.integration_log order by created_at desc limit 50;
-```
-
-## Próximos canais
-
-O front-end já está pronto para receber novos canais (`assets/js/integrations.js`,
-mapa `SUPPORTED`). Cada canal precisa de cadastro de desenvolvedor próprio:
-Shopee Open Platform, Amazon SP-API, Magalu e TikTok Shop Partner. O padrão das funções
-`ml-*` (OAuth, tokens no servidor, mapeamento puro testável) serve de modelo.
+| Na tela | O que fazer |
+|---|---|
+| "A autorização venceu" | Lojas → Conectar de novo |
+| "Quantidade errada" em um anúncio | Anúncios → Tentar de novo; o motivo da recusa aparece na linha |
+| "Falta dizer o produto" em uma venda | Vendas → Qual produto é? |
+| Nada chega há horas | O projeto grátis do Supabase dorme após 1 semana sem uso: abra o painel e reative |
