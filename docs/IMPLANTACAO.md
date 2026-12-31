@@ -41,6 +41,8 @@ Publique `lojas`, `ml-auth` e `ml-webhook` com **Verify JWT desligado**
 3. Confira as diferenças que o ERP mostra em Lojas → Configurar.
 4. Desligue o estoque desta loja no sistema antigo e só então ligue **Corrigir a quantidade sozinho**.
    Dois sistemas corrigindo a mesma loja brigam entre si.
+5. Pare qualquer rotina que ainda anote as vendas desta loja no ERP por fora. O pedido repetido é
+   reconhecido pelo número, mas não há motivo para manter os dois caminhos.
 
 ## Liberar uma pessoa
 

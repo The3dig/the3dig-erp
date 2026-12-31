@@ -8,7 +8,11 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
   baixa o estoque **uma vez só** e corrige a quantidade em todos os anúncios, de todas as lojas.
 - **Cancelou antes de enviar**: a peça volta ao estoque na hora.
 - **Cancelou depois de enviar**: o ERP pergunta "a peça voltou?" antes de pôr de volta.
+- **Comprou e ainda não pagou** (Pix, boleto): a peça fica **reservada**. As outras lojas já mostram
+  uma a menos; se não pagar, ela volta à venda.
 - **Vendeu sem ter**: aviso vermelho no ERP e no celular.
+- **Autorização vencida**: aviso no celular e o botão **Conectar de novo**. As vendas do período sem
+  acesso entram, e baixam o estoque, assim que a loja volta.
 - **Aviso perdido**: de minuto em minuto o banco acorda o servidor; os pedidos são buscados a cada
   poucos minutos, e anúncios e pedidos em aberto são conferidos de hora em hora.
 
