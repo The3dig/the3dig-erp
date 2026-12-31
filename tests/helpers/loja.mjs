@@ -47,7 +47,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 
 /** Mercado Livre de mentira, com as manias do verdadeiro (a chave de renovação só vale uma vez). */
 export function fakeMercadoLivre({ seller = 555, nickname = 'LOJA TESTE', clock = Date.now } = {}) {
-  const ml = { seller, items: new Map(), orders: new Map(), shipments: new Map(), packs: new Map(), calls: [], down: false, refuse: null };
+  const ml = { seller, items: new Map(), orders: new Map(), shipments: new Map(), packs: new Map(), calls: [], down: false, refuse: null, unreadable: new Set(), noToken: null };
   let serial = 0;
   let access = null;
   let refresh = null;
@@ -91,6 +91,7 @@ export function fakeMercadoLivre({ seller = 555, nickname = 'LOJA TESTE', clock 
     ml.calls.push(`${method} ${pathname}`);
     if (ml.down) throw new TypeError('sem rede');
     if (pathname === '/oauth/token') {
+      if (ml.noToken) return json({ message: 'recusado', error: ml.noToken }, 400);
       const form = new URLSearchParams(init.body);
       const good = form.get('grant_type') === 'authorization_code' ? form.get('code') === 'codigo-bom' : refresh && form.get('refresh_token') === refresh;
       return good ? grant() : json({ message: 'the grant is invalid', error: 'invalid_grant' }, 400);
@@ -104,7 +105,9 @@ export function fakeMercadoLivre({ seller = 555, nickname = 'LOJA TESTE', clock 
       return json(searchParams.get('scroll_id') ? { results: [] } : { results: [...ml.items.keys()], scroll_id: 'mais' });
     }
     if (pathname === '/items/bulk') {
-      return json(searchParams.get('ids').split(',').map((one) => ({ id: one, status_code: 200, body: ml.items.get(one) })));
+      return json(searchParams.get('ids').split(',').map((one) => (ml.unreadable.has(one)
+        ? { id: one, status_code: 500, body: null }
+        : { id: one, status_code: 200, body: ml.items.get(one) })));
     }
     if (root === 'items' && method === 'PUT') {
       const item = ml.items.get(id);
@@ -116,7 +119,7 @@ export function fakeMercadoLivre({ seller = 555, nickname = 'LOJA TESTE', clock 
       else if (change.available_quantity > 0 && item.status === 'paused') item.status = 'active';
       return json(item);
     }
-    if (root === 'items') return found(ml.items, id);
+    if (root === 'items') return ml.unreadable.has(id) ? json({ message: 'forbidden' }, 403) : found(ml.items, id);
     if (pathname === '/orders/search') {
       const from = Date.parse(searchParams.get('order.date_last_updated.from'));
       const list = [...ml.orders.values()].filter((order) => Date.parse(order.date_last_updated) >= from).reverse();
