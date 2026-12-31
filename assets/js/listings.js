@@ -97,7 +97,7 @@
       ${Thumb(product)}
       <div class="listing-info">
         <strong>${esc(product.name)}</strong>
-        <span>${esc(product.sku)} · ${plural(product.stock, 'unidade parada', 'unidades paradas')}</span>
+        <span>${esc(product.sku)} · ${Store.isKit(product) ? `dá para montar ${product.stock}` : plural(product.stock, 'unidade parada', 'unidades paradas')}</span>
       </div>
       <div class="listing-stores">${stores.map(chip).join('')}</div>
       <div class="listing-actions">${button('data-edit-product', product.id, 'i-pencil', 'Ver produto')}</div>
