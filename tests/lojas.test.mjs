@@ -14,7 +14,7 @@ const ENV = { SUPABASE_URL: HOST, ML_CLIENT_ID: '1234', ML_CLIENT_SECRET: 'segre
 const MINUTE = 60000;
 const sku = (value) => [{ id: 'SELLER_SKU', value_name: value }];
 
-function server(rpc = {}) {
+function server(rpc = {}, vars = ENV) {
   const clock = { at: Date.parse('2026-12-31T12:00:00Z') };
   const ml = fakeMercadoLivre({ clock: () => clock.at });
   const orders = [];
@@ -30,7 +30,7 @@ function server(rpc = {}) {
     ...rpc
   });
   const jobs = [];
-  const lojas = createLojas({ env: (name) => ENV[name] || '', db, fetch: ml.fetch, now: () => clock.at, sleep: () => new Promise((resolve) => { setTimeout(resolve, 1); }), waitUntil: (job) => jobs.push(job) });
+  const lojas = createLojas({ env: (name) => vars[name] || '', db, fetch: ml.fetch, now: () => clock.at, sleep: () => new Promise((resolve) => { setTimeout(resolve, 1); }), waitUntil: (job) => jobs.push(job) });
   const settle = async () => { while (jobs.length) await jobs.shift(); };
   const ask = (path, init) => lojas.handle(new Request(`${HOST}/functions/v1/lojas${path}`, init));
   const act = async (action, body, headers = { Authorization: 'Bearer login-da-dona' }) => {
@@ -53,6 +53,36 @@ function server(rpc = {}) {
   }
   return { ml, db, orders, clock, ask, act, notify, settle, connect, market: () => db.tables.marketplaces[0], token: () => db.tables.marketplace_tokens[0] };
 }
+
+test('falta só a chave secreta: o ERP diz qual falta e aceita guardar só ela', async () => {
+  const s = server({}, { ...ENV, ML_CLIENT_SECRET: '' });
+  s.db.tables.server_vault = [{ key: 'avisos', value: { publicKey: 'chave' } }];
+  const state = async () => (await s.act('status')).channels.mercadolivre;
+  const before = await state();
+  assert.deepEqual([before.ready, before.saved], [false, ['client_id']]);
+  assert.deepEqual([before.returnUrl, before.noticeUrl], [ENV.ML_REDIRECT_URI, `${HOST}/functions/v1/ml-webhook`]);
+
+  assert.equal((await s.act('keys', { channel: 'mercadolivre', keys: { client_id: '1234' } })).status, 400, 'sem a secreta não liga');
+  assert.equal((await s.act('keys', { channel: 'mercadolivre', keys: { client_secret: ' segredo ' } })).status, 200);
+  const after = await state();
+  assert.equal(after.ready, true);
+  assert.equal(JSON.stringify(after).includes('segredo'), false, 'a chave nunca volta para o navegador');
+  await s.connect();
+  assert.equal(s.market().api_connected, true);
+});
+
+test('chave colada errada: a volta explica, e a loja só liga depois de trocar', async () => {
+  const s = server();
+  s.ml.noToken = 'invalid_client';
+  const back = decodeURIComponent(await s.connect());
+  assert.match(back, /msg=Mercado Livre não aceitou a chave do aplicativo.*Trocar a chave/);
+  assert.equal(s.market().api_connected, false);
+
+  s.ml.noToken = null;
+  assert.equal((await s.act('keys', { channel: 'mercadolivre', keys: { client_secret: 'certa' } })).ok, true);
+  assert.match(await s.connect(), /ok=1/);
+  assert.deepEqual(s.db.tables.server_vault.find((row) => row.key === 'loja:mercadolivre').value, { client_secret: 'certa' });
+});
 
 test('anúncio com variações vira uma linha por variação; o código do atributo vale mais', () => {
   const rows = toListings({
@@ -280,9 +310,12 @@ test('tropeço da loja na hora de renovar não apaga a autorização', async () 
   const s = server();
   await s.connect();
   s.clock.at += 7 * 60 * MINUTE;
-  s.ml.noToken = 'invalid_client';
-  assert.equal((await s.act('sync', { channel: 'mercadolivre' })).status, 502);
-  assert.deepEqual([s.token().refresh_token, s.market().expired], ['renova-1', false]);
+  for (const [reason, said] of [['invalid_request', /recusado/], ['invalid_client', /Trocar a chave/]]) {
+    s.ml.noToken = reason;
+    assert.equal((await s.act('sync', { channel: 'mercadolivre' })).status, 502);
+    assert.deepEqual([s.token().refresh_token, s.market().expired], ['renova-1', false], reason);
+    assert.match(s.market().last_error, said);
+  }
   s.ml.noToken = null;
   assert.equal((await s.act('sync', { channel: 'mercadolivre' })).ok, true);
 });
