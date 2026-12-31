@@ -1,4 +1,4 @@
-const CACHE_NAME = 'the3dig-erp-v3.0.1';
+const CACHE_NAME = 'the3dig-erp-v3.0.2';
 const PHOTO_CACHE = 'the3dig-fotos';
 const APP_SHELL = [
   './',
