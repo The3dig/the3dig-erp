@@ -10,6 +10,7 @@
 --  3. Toda mudança de estoque marca os anúncios de TODAS as lojas para corrigir.
 --  4. Vendeu sem ter? O estoque fica NEGATIVO e aparece (antes sumia no zero).
 --  5. O mesmo pedido nunca entra duas vezes.
+--  6. Pedido esperando pagamento reserva a peça, para outra loja não vender a mesma.
 --
 -- Compatível com a versão 2.3.0 do ERP enquanto os aparelhos não atualizam:
 -- o que ela manda como movimentação o banco aplica; o estoque que ela grava direto é ignorado.
@@ -30,6 +31,7 @@ alter table public.products add column if not exists media jsonb not null defaul
 alter table public.products add column if not exists packaging jsonb not null default '{}'::jsonb;
 alter table public.products add column if not exists situation text not null default 'ativo';
 alter table public.products add column if not exists kit jsonb not null default '[]'::jsonb; -- [{"sku":"ABC-1","qty":2}]
+alter table public.products add column if not exists reserved integer not null default 0;     -- peças em pedidos esperando pagamento
 
 alter table public.stock_movements add column if not exists apply boolean;  -- true = o banco aplica; false = só anota; vazio = ERP 2.x, que não conhece esta coluna
 alter table public.stock_movements add column if not exists set_to integer; -- contagem: "tem 5 na prateleira"
@@ -40,6 +42,7 @@ alter table public.marketplaces add column if not exists auto_stock boolean not 
 alter table public.marketplaces add column if not exists stock_reserve integer not null default 0;  -- guarda N unidades fora desta loja
 alter table public.marketplaces add column if not exists stock_cap integer;                         -- mostra no máximo N nesta loja
 alter table public.marketplaces add column if not exists last_poll timestamptz;
+alter table public.marketplaces add column if not exists expired boolean not null default false;    -- a loja recusou o acesso: falta autorizar de novo
 
 -- Amazon e Magalu estavam sem a tarifa por item (os preços da planilha já contavam com ela).
 update public.marketplaces set fixed_fee = 2 where id = 'amazon' and commission_pct = 15 and fixed_fee = 0;
@@ -90,12 +93,12 @@ as $$
      and coalesce(i ->> 'qty', '') ~ '^\d+(\.\d+)?$';
 $$;
 
-/* Quantos kits dá para montar com o que tem em estoque. */
-create or replace function erp.kit_stock(p_kit jsonb)
+/* Quantos kits dá para montar com o que tem em estoque. p_free: sem contar o que está reservado. */
+create or replace function erp.kit_stock(p_kit jsonb, p_free boolean default false)
 returns integer
 language sql stable set search_path = ''
 as $$
-  select coalesce(min(coalesce(floor(greatest(0, p.stock)::numeric / k.qty)::integer, 0)), 0)
+  select coalesce(min(coalesce(floor(greatest(0, p.stock - case when p_free then p.reserved else 0 end)::numeric / k.qty)::integer, 0)), 0)
     from erp.kit_items(p_kit) k
     left join public.products p on upper(p.sku) = k.sku;
 $$;
@@ -114,8 +117,10 @@ begin
      and exists (select 1 from public.sync_meta where id = 'the3dig' and strict_stock) then
     if tg_op = 'INSERT' then
       new.stock := 0;
+      new.reserved := 0;
     else
       new.stock := old.stock;
+      new.reserved := old.reserved;
     end if;
   end if;
   return new;
@@ -146,15 +151,17 @@ $$;
 -- ---------------------------------------------------------------------
 -- 4. Anúncios: quanto cada loja deveria mostrar
 -- ---------------------------------------------------------------------
-/* Quantidade certa de um SKU em uma loja: respeita situação, reserva e teto da loja. */
+/* Quantidade certa de um SKU em uma loja: respeita situação, pedidos esperando pagamento, reserva e teto da loja. */
 create or replace function erp.wanted_for(p_sku text, p_channel text)
 returns integer
 language sql stable set search_path = ''
 as $$
   select case when p.situation <> 'ativo' then 0
-              else greatest(0, least(coalesce(m.stock_cap, 999999), p.stock - coalesce(m.stock_reserve, 0)))
+              else greatest(0, least(coalesce(m.stock_cap, 999999), f.free - coalesce(m.stock_reserve, 0)))
          end
     from public.products p
+   cross join lateral (select case when p.kit = '[]'::jsonb then p.stock - p.reserved
+                                   else erp.kit_stock(p.kit, true) end as free) f
     left join public.marketplaces m on m.id = p_channel
    where upper(p.sku) = upper(p_sku);
 $$;
@@ -178,7 +185,10 @@ begin
     new.sync_state := 'pendente';
     new.sync_error := null;
     new.sync_attempts := 0;
-    new.next_try_at := now();
+    -- A loja mostra MENOS e aqui nada mudou: quase sempre é uma venda que ainda não chegou.
+    -- Espera a próxima busca de pedidos (3 minutos) antes de aumentar, senão põe à venda o que já foi.
+    new.next_try_at := case when tg_op = 'UPDATE' and new.wanted is not distinct from old.wanted and new.stock < new.wanted
+                            then now() + interval '5 minutes' else now() end;
   end if;
   new.updated_at := now();
   return new;
@@ -256,29 +266,38 @@ returns trigger language plpgsql security definer set search_path = ''
 as $$
 declare
   v_skus text[];
+  v_kits text[];
   v_pending integer;
 begin
   if tg_op = 'UPDATE'
      and new.stock is not distinct from old.stock
+     and new.reserved is not distinct from old.reserved
      and new.situation is not distinct from old.situation
      and new.kit is not distinct from old.kit
      and upper(new.sku) = upper(old.sku) then
     return null;
   end if;
   v_skus := array[upper(new.sku)];
-  if tg_op = 'UPDATE' then v_skus := v_skus || upper(old.sku); end if;
+  if tg_op = 'UPDATE' and upper(new.sku) <> upper(old.sku) then
+    -- Trocou o código: os anúncios continuam sendo deste produto.
+    v_skus := v_skus || upper(old.sku);
+    update public.marketplace_listings set erp_sku = new.sku where upper(sku) = upper(old.sku);
+  end if;
 
   -- Kits que usam este produto: o gatilho "products_b_kit" refaz a conta.
   if new.kit = '[]'::jsonb then
-    update public.products k
-       set stock = k.stock
-     where k.kit <> '[]'::jsonb
-       and exists (select 1 from erp.kit_items(k.kit) i where i.sku = any (v_skus));
+    with kits as (
+      update public.products k
+         set stock = k.stock
+       where k.kit <> '[]'::jsonb
+         and exists (select 1 from erp.kit_items(k.kit) i where i.sku = any (v_skus))
+      returning upper(k.sku) as sku)
+    select array_agg(sku) into v_kits from kits;
   end if;
 
   update public.marketplace_listings l
      set updated_at = now() -- o gatilho do anúncio refaz a conta
-   where upper(l.sku) = any (v_skus)
+   where upper(l.sku) = any (v_skus || v_kits)
      and l.wanted is distinct from erp.wanted_for(l.sku, l.channel);
   get diagnostics v_pending = row_count;
   if v_pending > 0 then perform erp.wake('push'); end if;
@@ -307,8 +326,10 @@ begin
     update public.marketplace_listings set updated_at = now() where channel = new.id;
   end if;
   if new.api_connected and not old.api_connected then
-    -- A loja vai mandar os anúncios de verdade; os digitados saem para não duplicar.
-    delete from public.marketplace_listings where channel = new.id and source = 'manual';
+    -- A loja vai mandar os anúncios de verdade: os digitados saem para não duplicar. Os que já
+    -- tinham vindo dela ficam, com o produto que a pessoa ligou aqui.
+    delete from public.marketplace_listings where channel = new.id and source = 'manual' and id not like new.id || ':%';
+    update public.marketplace_listings set source = 'api' where channel = new.id;
   elsif old.api_connected and not new.api_connected then
     -- Desconectou: os anúncios continuam na lista, para corrigir na mão.
     update public.marketplace_listings set source = 'manual' where channel = new.id;
@@ -327,26 +348,32 @@ for each row execute function erp.marketplace_after();
 -- ---------------------------------------------------------------------
 -- 7. Movimentação de estoque (kardex) que se aplica sozinha
 -- ---------------------------------------------------------------------
+/* Vendas que o banco recusou porque o pedido já tinha entrado. A baixa delas também não vale. */
+create table if not exists erp.refused_sales (
+  id text primary key,
+  refused_at timestamptz not null default now()
+);
+
 create or replace function erp.movement_before()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
 declare
   p record;
   k record;
+  v_why text;
+  v_out integer;
+  v_back integer;
 begin
+  -- Este gatilho mexe no estoque antes de o banco conferir a permissão da linha: confere aqui.
+  if auth.uid() is not null and not public.is_erp_member() then
+    raise exception 'Usuário sem permissão no ERP.';
+  end if;
   if new.apply is null then
     -- ERP 2.x: com a trava ligada o banco aplica por ele; sem a trava, só anota
     -- (o estoque foi gravado junto com o produto).
     new.apply := exists (select 1 from public.sync_meta where id = 'the3dig' and strict_stock);
   end if;
   if not new.apply then
-    return new;
-  end if;
-  -- Venda que o banco recusou (o pedido já tinha entrado pela loja): a baixa dela também não vale.
-  if new.reason in ('venda', 'cancelamento') and new.ref is not null
-     and not exists (select 1 from public.sales where id = new.ref) then
-    new.apply := false;
-    new.note := left(concat_ws(' · ', nullif(new.note, ''), 'pedido já estava no ERP, nada mudou'), 200);
     return new;
   end if;
 
@@ -356,13 +383,14 @@ begin
    order by (id = new.product_id) desc nulls last
    limit 1;
   if not found then
-    new.apply := false;
-    new.note := left(concat_ws(' · ', nullif(new.note, ''), 'produto não encontrado, nada mudou'), 200);
-    return new;
+    v_why := 'produto não encontrado, nada mudou';
+  elsif exists (select 1 from erp.refused_sales where id = new.ref) then
+    v_why := 'pedido já estava no ERP, nada mudou';
   end if;
 
-  if p.kit <> '[]'::jsonb then
-    if new.set_to is not null then return null; end if; -- kit não se conta: é calculado
+  if v_why is null and p.kit <> '[]'::jsonb then
+    -- Kit não tem estoque próprio. Contagem ou ajuste nele não vale; venda, compra e devolução mexem nas peças.
+    if new.set_to is not null or new.reason in ('ajuste', 'inicial', 'inventario') then return null; end if;
     for k in
       select i.sku, i.qty, c.id as product_id
         from erp.kit_items(p.kit) i join public.products c on upper(c.sku) = i.sku
@@ -375,21 +403,61 @@ begin
     return null;
   end if;
 
-  -- Trava só o produto e lê a quantidade de novo: quem chegou depois espera e usa o valor certo.
-  select id, sku, name, stock, kit into p from public.products where id = p.id for update;
-  -- Reenvio do mesmo movimento (a internet caiu no meio): não aplica de novo.
-  if exists (select 1 from public.stock_movements where id = new.id) then
-    return null;
+  if v_why is null then
+    -- Sempre na mesma ordem (venda, depois produto), para dois atendimentos não travarem um ao outro.
+    perform 1 from public.sales where id = new.ref for update;
+    -- Trava só o produto e lê a quantidade de novo: quem chegou depois espera e usa o valor certo.
+    select id, sku, name, stock, kit into p from public.products where id = p.id for update;
+    -- Reenvio do mesmo movimento (a internet caiu no meio): não aplica de novo.
+    if exists (select 1 from public.stock_movements where id = new.id) then
+      return null;
+    end if;
+    new.product_id := p.id;
+    new.sku := p.sku;
+    new.name := p.name;
+    new.qty_before := p.stock;
+
+    if new.set_to is null then
+      new.qty_after := p.stock + new.delta;
+    elsif new.moved_at > now() - interval '2 minutes' then
+      new.qty_after := new.set_to;
+    elsif exists (select 1 from public.stock_movements
+                   where product_id = p.id and set_to is not null and apply is distinct from false and moved_at > new.moved_at) then
+      v_why := 'já havia uma contagem mais nova, nada mudou';
+    else
+      -- Contagem que chegou atrasada (aparelho sem internet): soma o que entrou e saiu depois dela.
+      select new.set_to + coalesce(sum(delta), 0) into new.qty_after
+        from public.stock_movements
+       where product_id = p.id and apply is distinct from false and moved_at > new.moved_at;
+    end if;
+
+    -- A peça de uma venda volta uma vez só, mesmo que a loja e um aparelho cancelem ao mesmo tempo.
+    if new.delta > 0 and new.reason in ('cancelamento', 'devolucao') and new.ref is not null then
+      select coalesce(-sum(delta) filter (where delta < 0), 0), coalesce(sum(delta) filter (where delta > 0), 0)
+        into v_out, v_back
+        from public.stock_movements
+       where ref = new.ref and product_id = p.id and apply is distinct from false;
+      if v_back > 0 and v_back + new.delta > v_out then
+        v_why := 'a peça já tinha voltado, nada mudou';
+      end if;
+    end if;
   end if;
 
-  new.product_id := p.id;
-  new.sku := p.sku;
-  new.name := p.name;
-  new.qty_before := p.stock;
-  new.qty_after := coalesce(new.set_to, p.stock + new.delta);
+  if v_why is not null then
+    new.apply := false;
+    new.note := left(concat_ws(' · ', nullif(new.note, ''), v_why), 200);
+    return new;
+  end if;
+
   new.delta := new.qty_after - new.qty_before;
   if new.delta <> 0 then
     update public.products set stock = new.qty_after where id = p.id;
+    -- A venda sabe se está segurando peças, mesmo vinda de um aparelho com o ERP antigo.
+    if new.reason = 'venda' then
+      update public.sales set stock_applied = true where id = new.ref and status <> 'cancelled' and not stock_applied;
+    elsif new.reason in ('cancelamento', 'devolucao') then
+      update public.sales set stock_applied = false where id = new.ref and stock_applied;
+    end if;
   end if;
   return new;
 end;
@@ -429,19 +497,31 @@ $$;
 -- ---------------------------------------------------------------------
 -- 8. Pedidos: o mesmo pedido nunca entra duas vezes
 -- ---------------------------------------------------------------------
-create index if not exists sales_pedido_idx on public.sales (channel_id, external_id);
+do $$ begin
+  create unique index if not exists sales_pedido_unico on public.sales (channel_id, external_id);
+exception when unique_violation then
+  raise notice 'Há pedidos repetidos no banco: a trava abaixo impede novos, mas confira os antigos.';
+end $$;
+-- Outros números do mesmo pedido: a tela do Mercado Livre mostra o do carrinho, não o do pedido.
+alter table public.sales add column if not exists aliases text[] not null default '{}';
 
 create or replace function erp.sales_guard()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
-  if new.external_id is not null and new.channel_id is not null and exists (
-    select 1 from public.sales
-     where channel_id = new.channel_id and external_id = new.external_id and id <> new.id
-  ) then
-    return null;
+  if new.external_id is null or new.channel_id is null
+     or exists (select 1 from public.sales where id = new.id)
+     or not exists (
+       select 1 from public.sales
+        where channel_id = new.channel_id and (external_id = new.external_id or new.external_id = any (aliases))
+     ) then
+    return new;
   end if;
-  return new;
+  if auth.uid() is null or public.is_erp_member() then
+    insert into erp.refused_sales (id) values (new.id) on conflict (id) do nothing;
+    delete from public.cash_entries where id = 'cx_' || new.id; -- o dinheiro desta venda já está no outro lançamento
+  end if;
+  return null;
 end;
 $$;
 
@@ -451,9 +531,105 @@ for each row execute function erp.sales_guard();
 
 -- stock_applied = "esta venda está segurando peças": vira falso quando elas voltam. Cancelada que
 -- ainda segura peças é devolução para conferir; as canceladas antigas já tinham devolvido na hora.
-update public.sales set stock_applied = false
- where status = 'cancelled' and stock_applied
+-- Nas pagas, o ERP 2.x não preenchia a coluna: o histórico do estoque diz quais baixaram.
+update public.sales s
+   set stock_applied = (s.status = 'paid')
+ where s.stock_applied <> (s.status = 'paid')
+   and (s.status = 'cancelled' or exists (select 1 from public.stock_movements m where m.ref = s.id and m.delta < 0))
    and exists (select 1 from public.sync_meta where id = 'the3dig' and schema_version < 5);
+
+/* Tira (-1) ou devolve (+1) as peças de uma venda. O produto é achado pelo id: o código dele pode ter mudado. */
+create or replace function erp.move_sale(p_sale text, p_sign integer, p_reason text)
+returns void
+language sql security definer set search_path = ''
+as $$
+  insert into public.stock_movements (id, product_id, sku, delta, reason, ref, apply)
+  select 'm_srv_' || replace(gen_random_uuid()::text, '-', ''), it ->> 'productId', min(it ->> 'sku'),
+         p_sign * sum((it ->> 'qty')::integer)::integer, p_reason, p_sale, true
+    from public.sales s, jsonb_array_elements(s.items) it
+   where s.id = p_sale and it ->> 'productId' is not null
+   group by it ->> 'productId'
+   order by min(it ->> 'sku');
+$$;
+
+/*
+  A venda passa a segurar as peças: baixa o estoque (com kits) e põe o dinheiro em "A receber".
+  Devolve os SKUs que ficaram negativos: vendeu sem ter.
+*/
+create or replace function erp.hold_sale(p_sale text, p jsonb)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  s record;
+  v_net numeric;
+begin
+  update public.sales set stock_applied = true where id = p_sale returning * into s;
+  -- A loja que vendeu já baixou o próprio anúncio: não precisa mandar a quantidade de volta para ela.
+  update public.marketplace_listings l
+     set stock = greatest(0, l.stock - x.qty)
+    from (select it ->> 'listing_id' as id, sum((it ->> 'qty')::integer)::integer as qty
+            from jsonb_array_elements(p -> 'items') it group by 1) x
+   where l.id = x.id and l.channel = s.channel_id and l.source = 'api';
+  perform erp.move_sale(s.id, -1, s.channel_id);
+  -- Caixa: entra em "A receber" pelo valor que a loja vai repassar, já sem a taxa dela.
+  select s.total - coalesce(sum((it ->> 'fees')::numeric), 0) into v_net from jsonb_array_elements(s.items) it;
+  if v_net > 0 then
+    insert into public.cash_entries (id, direction, status, amount, description, channel, category, entry_date, note)
+    values ('cx_' || s.id, 'in', 'previsto', v_net, left('Venda ' || s.channel, 140), s.channel_id, 'Venda',
+            -- As lojas repassam depois da entrega. Sem a data certa, espera duas semanas.
+            (coalesce((p ->> 'payout_at')::timestamptz, s.sale_at + interval '15 days') at time zone 'America/Sao_Paulo')::date,
+            left('Pedido ' || s.external_id || ' · ' ||
+                 (select string_agg((it ->> 'qty') || '× ' || coalesce(nullif(it ->> 'sku', ''), it ->> 'name'), ', ')
+                    from jsonb_array_elements(s.items) it), 300))
+    on conflict (id) do nothing;
+  end if;
+  return (select coalesce(jsonb_agg(distinct pr.sku), '[]'::jsonb)
+            from public.stock_movements m join public.products pr on pr.id = m.product_id
+           where m.ref = s.id and pr.stock < 0);
+end;
+$$;
+
+/* Pedido esperando pagamento (Pix, boleto): as peças dele ficam reservadas até pagar, cancelar ou vencer. */
+create table if not exists erp.holds (
+  channel text not null,
+  external_id text not null,
+  product_id text not null references public.products (id) on delete cascade, -- sempre a peça, nunca o kit
+  qty integer not null,
+  ordered_at timestamptz not null default now(),
+  primary key (channel, external_id, product_id)
+);
+
+/* Atualiza no produto quantas peças estão reservadas. Mudou, os anúncios das lojas são refeitos. */
+create or replace function erp.count_holds()
+returns void
+language sql security definer set search_path = ''
+as $$
+  update public.products p
+     set reserved = h.qty
+    from (select o.id, coalesce(sum(x.qty), 0)::integer as qty
+            from public.products o left join erp.holds x on x.product_id = o.id
+           group by o.id) h
+   where h.id = p.id and p.reserved <> h.qty;
+$$;
+
+/* Itens do pedido com o produto do ERP. O vínculo feito no ERP vale mais que o SKU que veio no pedido. */
+create or replace function erp.order_items(p jsonb)
+returns table (sku text, name text, qty integer, unit_price numeric, fees numeric, listing_id text,
+               product_id text, product_sku text, product_name text, unit_cost numeric, kit jsonb)
+language sql stable set search_path = ''
+as $$
+  select it ->> 'sku', it ->> 'name',
+         greatest(0, coalesce((it ->> 'qty')::integer, 0)),
+         round(coalesce((it ->> 'unit_price')::numeric, 0), 2),
+         round(coalesce((it ->> 'fees')::numeric, 0), 2),
+         nullif(it ->> 'listing_id', ''),
+         pr.id, pr.sku, pr.name, round(coalesce(pr.cost, 0) + coalesce(pr.extra_cost, 0), 2), pr.kit
+    from jsonb_array_elements(case when jsonb_typeof(p -> 'items') = 'array' then p -> 'items' else '[]'::jsonb end) it
+    left join public.marketplace_listings li on li.id = it ->> 'listing_id' and li.channel = p ->> 'channel'
+    left join public.products pr
+      on upper(pr.sku) = upper(coalesce(nullif(trim(li.erp_sku), ''), nullif(trim(it ->> 'sku'), '')));
+$$;
 
 /*
   Recebe um pedido já traduzido de qualquer loja e faz tudo de uma vez:
@@ -462,11 +638,42 @@ update public.sales set stock_applied = false
         aliases: outros números do mesmo pedido (a venda digitada à mão pode estar com um deles),
         fulfillment, at, ship_by, payout_at (quando a loja paga), customer_name, tracking, count_stock,
         items: [{ sku, name, qty, unit_price, fees, listing_id }] }
-  Resultado: created | updated | cancelled | unchanged | ignored
+  Resultado: created | updated | cancelled | unchanged | waiting | ignored
     unknown = itens que não batem com nenhum SKU do ERP (a venda entra e fica marcada)
     short   = SKUs que ficaram negativos: vendeu sem ter
 */
 create or replace function public.apply_order(p jsonb)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_channel text := p ->> 'channel';
+  v_ext text := p ->> 'external_id';
+  v_out jsonb;
+begin
+  if coalesce(v_channel, '') = '' or coalesce(v_ext, '') = '' then
+    raise exception 'apply_order: falta canal ou número do pedido';
+  end if;
+  -- Um pedido por vez: dois avisos do mesmo pedido, ou dois pedidos da última peça, entram em fila.
+  perform pg_advisory_xact_lock(hashtext('erp:pedidos'));
+
+  delete from erp.holds where channel = v_channel and external_id = v_ext;
+  v_out := erp.take_order(p);
+  if v_out ->> 'result' = 'waiting' then
+    insert into erp.holds (channel, external_id, product_id, qty, ordered_at)
+    select v_channel, v_ext, c.id, sum(i.qty * coalesce(k.qty, 1))::integer, coalesce((p ->> 'at')::timestamptz, now())
+      from erp.order_items(p) i
+      left join lateral erp.kit_items(i.kit) k on true
+      join public.products c on upper(c.sku) = coalesce(k.sku, upper(i.product_sku))
+     where i.qty > 0
+     group by c.id;
+  end if;
+  perform erp.count_holds();
+  return v_out;
+end;
+$$;
+
+create or replace function erp.take_order(p jsonb)
 returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -480,25 +687,20 @@ declare
   v_items jsonb := '[]'::jsonb;
   v_unknown jsonb := '[]'::jsonb;
   v_total numeric := 0;
-  v_fees numeric := 0;
   v_profit numeric := 0;
   v_known boolean := true;
   v_short jsonb := '[]'::jsonb;
   v_count boolean := coalesce((p ->> 'count_stock')::boolean, true);
+  v_aliases text[] := array(select jsonb_array_elements_text(
+    case when jsonb_typeof(p -> 'aliases') = 'array' then p -> 'aliases' else '[]'::jsonb end));
   v_ranks constant text[] := array['novo', 'separado', 'enviado', 'entregue'];
   v_step text := p ->> 'fulfillment';
+  v_result text;
   v_here boolean;
 begin
-  if coalesce(v_channel, '') = '' or coalesce(v_ext, '') = '' then
-    raise exception 'apply_order: falta canal ou número do pedido';
-  end if;
-  -- Dois avisos do mesmo pedido ao mesmo tempo: o segundo espera o primeiro.
-  perform pg_advisory_xact_lock(hashtext('pedido:' || v_channel || ':' || v_ext));
-
   select * into s from public.sales
    where channel_id = v_channel
-     and (external_id = v_ext or external_id in (
-       select jsonb_array_elements_text(case when jsonb_typeof(p -> 'aliases') = 'array' then p -> 'aliases' else '[]'::jsonb end)))
+     and (external_id = v_ext or external_id = any (v_aliases))
    order by external_id = v_ext desc
    limit 1;
 
@@ -508,16 +710,20 @@ begin
         return jsonb_build_object('result', 'unchanged', 'sale_id', s.id);
       end if;
       -- Já saiu daqui? Então a peça só volta para o estoque quando a pessoa disser que chegou (settle_return).
-      v_here := s.stock_applied and coalesce(s.fulfillment, 'novo') in ('novo', 'separado');
+      v_here := s.stock_applied and coalesce(s.fulfillment, 'novo') in ('novo', 'separado')
+                and coalesce(v_step, 'novo') in ('novo', 'separado');
       update public.sales set status = 'cancelled', stock_applied = s.stock_applied and not v_here where id = s.id;
       if v_here then
-        for i in select it ->> 'sku' as sku, sum((it ->> 'qty')::integer)::integer as qty
-                   from jsonb_array_elements(s.items) it group by 1 order by 1 loop
-          perform public.adjust_stock(i.sku, i.qty, 'cancelamento', s.id);
-        end loop;
+        perform erp.move_sale(s.id, 1, 'cancelamento');
       end if;
       delete from public.cash_entries where id = 'cx_' || s.id;
       return jsonb_build_object('result', 'cancelled', 'sale_id', s.id, 'returning', s.stock_applied and not v_here);
+    end if;
+
+    -- Anotada antes por outro programa, sem baixar o estoque: baixa agora, com o que está na venda.
+    if v_count and v_status = 'paid' and s.status <> 'cancelled' and not s.stock_applied then
+      v_short := erp.hold_sale(s.id, p);
+      v_result := 'created';
     end if;
 
     -- A expedição só anda para a frente: um aviso atrasado não desfaz "enviado".
@@ -534,7 +740,7 @@ begin
     if v_step is not distinct from s.fulfillment
        and coalesce(nullif(p ->> 'tracking', ''), s.tracking) is not distinct from s.tracking
        and coalesce((p ->> 'ship_by')::timestamptz, s.ship_by) is not distinct from s.ship_by then
-      return jsonb_build_object('result', 'unchanged', 'sale_id', s.id);
+      return jsonb_build_object('result', coalesce(v_result, 'unchanged'), 'sale_id', s.id, 'short', v_short);
     end if;
     update public.sales
        set fulfillment = v_step,
@@ -542,30 +748,16 @@ begin
            tracking = coalesce(nullif(p ->> 'tracking', ''), s.tracking),
            ship_by = coalesce((p ->> 'ship_by')::timestamptz, s.ship_by)
      where id = s.id;
-    return jsonb_build_object('result', 'updated', 'sale_id', s.id);
+    return jsonb_build_object('result', coalesce(v_result, 'updated'), 'sale_id', s.id, 'short', v_short);
   end if;
 
   if v_status <> 'paid' then
-    return jsonb_build_object('result', 'ignored');
+    return jsonb_build_object('result', case when v_status = 'waiting' and v_count then 'waiting' else 'ignored' end);
   end if;
 
-  for i in
-    select it ->> 'sku' as sku, it ->> 'name' as name,
-           greatest(0, coalesce((it ->> 'qty')::integer, 0)) as qty,
-           round(coalesce((it ->> 'unit_price')::numeric, 0), 2) as unit_price,
-           round(coalesce((it ->> 'fees')::numeric, 0), 2) as fees,
-           pr.id as product_id, pr.sku as product_sku, pr.name as product_name,
-           round(coalesce(pr.cost, 0) + coalesce(pr.extra_cost, 0), 2) as unit_cost,
-           nullif(it ->> 'listing_id', '') as listing_id
-      from jsonb_array_elements(coalesce(p -> 'items', '[]'::jsonb)) it
-      -- O vínculo feito no ERP vale mais que o SKU que veio no pedido.
-      left join public.marketplace_listings li on li.id = it ->> 'listing_id' and li.channel = v_channel
-      left join public.products pr
-        on upper(pr.sku) = upper(coalesce(nullif(trim(li.erp_sku), ''), nullif(trim(it ->> 'sku'), '')))
-  loop
+  for i in select * from erp.order_items(p) loop
     continue when i.qty = 0;
     v_total := v_total + i.unit_price * i.qty;
-    v_fees := v_fees + i.fees;
     if i.product_id is null then
       v_known := false;
       v_unknown := v_unknown || to_jsonb(coalesce(nullif(i.sku, ''), i.name, '?'));
@@ -590,43 +782,16 @@ begin
   end if;
 
   v_id := v_channel || '_' || v_ext;
-  insert into public.sales (id, sale_at, channel, channel_id, items, total, profit, margin_pct, status, external_id,
+  insert into public.sales (id, sale_at, channel, channel_id, items, total, profit, margin_pct, status, external_id, aliases,
                             fulfillment, fulfillment_at, ship_by, tracking, customer_name, stock_applied, demo)
   values (v_id, coalesce((p ->> 'at')::timestamptz, now()), coalesce(p ->> 'channel_name', v_channel), v_channel, v_items,
           v_total, case when v_known then v_profit end,
           case when v_known and v_total > 0 then round(v_profit / v_total * 100, 2) end,
-          'paid', v_ext, coalesce(v_step, 'novo'), case when coalesce(v_step, 'novo') <> 'novo' then now() end,
+          'paid', v_ext, v_aliases, coalesce(v_step, 'novo'), case when coalesce(v_step, 'novo') <> 'novo' then now() end,
           (p ->> 'ship_by')::timestamptz, nullif(p ->> 'tracking', ''), left(nullif(p ->> 'customer_name', ''), 90),
-          v_count, false);
-
+          false, false);
   if v_count then
-    -- A loja que vendeu já baixou o próprio anúncio: não precisa mandar a quantidade de volta para ela.
-    update public.marketplace_listings l
-       set stock = greatest(0, l.stock - x.qty)
-      from (select it ->> 'listingId' as id, sum((it ->> 'qty')::integer)::integer as qty
-              from jsonb_array_elements(v_items) it group by 1) x
-     where l.id = x.id and l.source = 'api';
-    for i in select it ->> 'sku' as sku, sum((it ->> 'qty')::integer)::integer as qty
-               from jsonb_array_elements(v_items) it
-              where it ->> 'productId' is not null group by 1 order by 1 loop
-      perform public.adjust_stock(i.sku, -i.qty, v_channel, v_id);
-    end loop;
-    select coalesce(jsonb_agg(distinct pr.sku), '[]'::jsonb) into v_short
-      from public.stock_movements m join public.products pr on pr.id = m.product_id
-     where m.ref = v_id and pr.stock < 0;
-    -- Caixa: entra em "A receber" pelo valor que a loja vai repassar, já sem a taxa dela.
-    if v_total > v_fees then
-      insert into public.cash_entries (id, direction, status, amount, description, channel, category, entry_date, note)
-      values ('cx_' || v_id, 'in', 'previsto', v_total - v_fees,
-              left('Venda ' || coalesce(p ->> 'channel_name', v_channel), 140), v_channel, 'Venda',
-              -- As lojas repassam depois da entrega. Sem a data certa, espera duas semanas.
-              (coalesce((p ->> 'payout_at')::timestamptz, coalesce((p ->> 'at')::timestamptz, now()) + interval '15 days')
-                at time zone 'America/Sao_Paulo')::date,
-              left('Pedido ' || v_ext || ' · ' ||
-                   (select string_agg((it ->> 'qty') || '× ' || coalesce(nullif(it ->> 'sku', ''), it ->> 'name'), ', ')
-                      from jsonb_array_elements(v_items) it), 300))
-      on conflict (id) do nothing;
-    end if;
+    v_short := erp.hold_sale(v_id, p);
   end if;
   return jsonb_build_object('result', 'created', 'sale_id', v_id, 'unknown', v_unknown, 'short', v_short);
 end;
@@ -637,24 +802,15 @@ create or replace function public.settle_return(p_sale text, p_back boolean)
 returns void
 language plpgsql security definer set search_path = ''
 as $$
-declare
-  s record;
-  i record;
 begin
   if not public.is_erp_member() then
     raise exception 'Usuário sem permissão no ERP.';
   end if;
   update public.sales set stock_applied = false
-   where id = p_sale and status = 'cancelled' and stock_applied
-  returning id, items into s;
-  if not found or not p_back then
-    return; -- já respondido em outro aparelho, ou a peça se perdeu
+   where id = p_sale and status = 'cancelled' and stock_applied;
+  if found and p_back then -- senão: já respondido em outro aparelho, ou a peça se perdeu
+    perform erp.move_sale(p_sale, 1, 'devolucao');
   end if;
-  for i in select it ->> 'sku' as sku, sum((it ->> 'qty')::integer)::integer as qty
-             from jsonb_array_elements(s.items) it
-            where it ->> 'productId' is not null group by 1 order by 1 loop
-    perform public.adjust_stock(i.sku, i.qty, 'devolucao', s.id);
-  end loop;
 end;
 $$;
 
@@ -763,7 +919,7 @@ as $$
      select f.id
        from public.marketplace_listings f
        join public.marketplaces m on m.id = f.channel and m.api_connected and m.enabled and m.auto_stock
-      where f.sync_state = 'pendente' and f.source = 'api'
+      where f.sync_state in ('pendente', 'erro') and f.source = 'api'
         and coalesce(f.next_try_at, now()) <= now()
       order by f.wanted, f.next_try_at -- zera primeiro: é onde mora o risco de vender sem ter
       limit greatest(1, least(p_limit, 200))
@@ -772,7 +928,8 @@ as $$
   returning l.*;
 $$;
 
-/* Anota o resultado. Se a quantidade mudou durante o envio, o anúncio volta para a fila. */
+/* Anota o resultado. Se a quantidade mudou durante o envio, o anúncio volta para a fila.
+   "erro" aparece na tela depois de 6 recusas, e o ERP continua tentando de hora em hora. */
 create or replace function public.listing_pushed(p_id text, p_sent integer, p_error text default null)
 returns void
 language plpgsql security definer set search_path = ''
@@ -785,7 +942,7 @@ begin
        set sync_attempts = sync_attempts + 1,
            sync_error = left(p_error, 300),
            sync_state = case when sync_attempts + 1 >= 6 then 'erro' else 'pendente' end,
-           next_try_at = now() + make_interval(mins => least(60, (2 ^ (sync_attempts + 1))::integer))
+           next_try_at = now() + make_interval(mins => least(60, (2 ^ least(sync_attempts + 1, 6))::integer))
      where id = p_id;
   end if;
 end;
@@ -947,6 +1104,10 @@ language plpgsql security definer set search_path = ''
 as $$
 begin
   if extract(minute from now()) = 7 then
+    -- Boleto que ninguém pagou e a loja não avisou: solta a peça.
+    delete from erp.holds where ordered_at < now() - interval '7 days';
+    perform erp.count_holds();
+    delete from erp.refused_sales where refused_at < now() - interval '90 days';
     delete from public.integration_log where created_at < now() - interval '90 days';
     delete from public.oauth_states where created_at < now() - interval '1 day';
     begin -- o próprio relógio anota 1.440 linhas por dia
@@ -965,6 +1126,20 @@ begin
   perform cron.schedule('erp-relogio', '* * * * *', 'select erp.tick()');
 exception when others then
   raise notice 'Relógio não ligado (%). Ative pg_cron e pg_net em Database > Extensions e rode este arquivo de novo.', sqlerrm;
+end $$;
+
+-- Aviso na hora para o ERP aberto. O Supabase recusa a escuta inteira se UMA das tabelas não estiver publicada.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['products', 'sales', 'cash_entries', 'marketplaces', 'marketplace_listings', 'stock_movements',
+                           'customers', 'suppliers', 'purchases'] loop
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+exception when undefined_object then null; -- banco de teste, sem tempo real
 end $$;
 
 -- ---------------------------------------------------------------------
