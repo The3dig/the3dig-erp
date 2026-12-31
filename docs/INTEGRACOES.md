@@ -46,16 +46,32 @@ cadastrados no aplicativo do Mercado Livre). As três ficam com **Verify JWT des
 supabase functions deploy lojas ml-auth ml-webhook --project-ref rwjheemokriawyxzkinj
 ```
 
-Sem a CLI, pelo painel: Edge Functions → Deploy a new function → Via Editor.
+Sem a CLI, pelo painel (Edge Functions → Deploy a new function → Via Editor), a função `lojas` cabe em
+poucas linhas: ela busca o código aqui no GitHub, **preso a uma versão já testada**.
+
+```ts
+import { createLojas } from 'https://raw.githubusercontent.com/The3dig/the3dig-erp/<COMMIT>/supabase/functions/lojas/nucleo.js';
+
+const lojas = createLojas({
+  env: (name) => (name ? Deno.env.get(name) ?? '' : ''),
+  waitUntil: (promise) => EdgeRuntime.waitUntil(promise)
+});
+
+Deno.serve((request) => lojas.handle(request));
+```
+
+Para atualizar, troque `<COMMIT>` pelo número do commit novo de `main` e publique de novo. `ml-auth` e
+`ml-webhook` são copiados inteiros.
 
 O relógio de 1 minuto usa as extensões `pg_cron` e `pg_net`, que a migração liga.
 
 ## Cada loja
 
-### Mercado Livre — pronta
+### Mercado Livre — falta a chave secreta e autorizar
 
-As chaves do aplicativo já estão no servidor (`ML_CLIENT_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`).
-No ERP: **Lojas → Mercado Livre → Conectar** e autorize com a conta da loja. A autorização vale
+No servidor já estão `ML_CLIENT_ID` e `ML_REDIRECT_URI`. A **Chave secreta** do aplicativo é colada no
+próprio ERP (**Lojas → Mercado Livre → Como ligar**): a tela pede só a chave que falta e ela vai direto
+para o cofre do servidor. Depois é **Conectar** e autorizar com a conta da loja. A autorização vale
 6 meses parada; usando, ela se renova sozinha.
 
 No aplicativo (developers.mercadolivre.com.br → Minhas aplicações):
