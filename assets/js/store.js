@@ -349,7 +349,9 @@
         stockReserve: 0,
         stockCap: null,
         updatedAt: null,
-        lastSync: null
+        lastSync: null,
+        lastError: '',
+        expired: false
       };
     });
     return out;
@@ -373,7 +375,8 @@
         stockCap: src.stockCap == null ? null : Math.max(0, Math.floor(Number(src.stockCap) || 0)),
         updatedAt: validIso(src.updatedAt),
         lastSync: validIso(src.lastSync),
-        lastError: typeof src.lastError === 'string' ? src.lastError.slice(0, 300) : ''
+        lastError: typeof src.lastError === 'string' ? src.lastError.slice(0, 300) : '',
+        expired: apiConnected && src.expired === true // a loja recusou o acesso: falta autorizar de novo
       };
     });
     return base;
@@ -447,6 +450,7 @@
       cost,
       extraCost,
       stock: Math.trunc(stockNumber),
+      reserved: Math.max(0, Math.trunc(Number(raw.reserved) || 0)), // em pedidos das lojas esperando pagamento
       minStock,
       situation,
       kit: normalizeKit(raw.kit),
@@ -510,6 +514,7 @@
       marginPct: profit != null && total > 0 ? utils.round2((profit / total) * 100) : null,
       status: raw.status === 'cancelled' ? 'cancelled' : 'paid',
       externalId: raw.externalId ? String(raw.externalId).slice(0, 80) : null,
+      aliases: (Array.isArray(raw.aliases) ? raw.aliases : []).slice(0, 5).map(String), // número do carrinho
       note: raw.note ? String(raw.note).trim().slice(0, 200) : '',
       // Vendas antigas (antes da expedição existir) contam como entregues, para não lotar "A enviar".
       fulfillment: ['novo', 'separado', 'enviado', 'entregue'].includes(raw.fulfillment)
@@ -933,6 +938,12 @@
       .filter((part) => part.product);
   }
 
+  /** Quanto dá para vender agora, sem contar o que está reservado. */
+  function freeStock(product) {
+    const parts = stockParts(product, 1).map((part) => Math.floor((part.product.stock - part.product.reserved) / part.qty));
+    return parts.length ? Math.min(...parts) : 0;
+  }
+
   /** Entrada (+) ou saída (−). No kit, mexe nos componentes. */
   function moveStock(product, delta, reason, ref, note) {
     const now = new Date().toISOString();
@@ -1216,6 +1227,8 @@
     isKit,
 
     isActive,
+
+    freeStock,
 
     findBySku(sku) {
       return state ? findBySku(sku) : null;
@@ -1847,7 +1860,7 @@
       const isMarket = MARKETPLACES.some((m) => m.id === channelId);
       const externalId = isMarket ? String(data.externalId || '').replace(/[\s#]/g, '').slice(0, 80) : '';
       if (externalId) {
-        const same = state.sales.find((s) => s.channelId === channelId && s.externalId === externalId);
+        const same = state.sales.find((s) => s.channelId === channelId && [s.externalId, ...s.aliases].includes(externalId));
         if (same) {
           return { ok: false, error: `O pedido ${externalId} já está no ERP (${utils.formatDateTime(same.at)}).` };
         }
@@ -1868,8 +1881,8 @@
         lines.push({ product, qty, unitPrice });
       }
       const shortages = [...demand]
-        .filter(([product, qty]) => product.stock < qty)
-        .map(([product, qty]) => `${product.sku} (tem ${Math.max(0, product.stock)}, precisa de ${qty})`);
+        .filter(([product, qty]) => freeStock(product) < qty)
+        .map(([product, qty]) => `${product.sku} (tem ${Math.max(0, freeStock(product))}${product.reserved ? ` e mais ${product.reserved} ${product.reserved === 1 ? 'reservada' : 'reservadas'}, esperando pagamento` : ''}, precisa de ${qty})`);
       if (shortages.length && data.allowNegative !== true) {
         return { ok: false, needsConfirm: true, error: `Estoque insuficiente: ${shortages.join(', ')}.` };
       }
@@ -2072,6 +2085,7 @@
         config.credentials = normalizeCredentials({ ...config.credentials, account: row.account || '' });
         config.lastSync = validIso(row.last_sync);
         config.lastError = row.last_error ? String(row.last_error).slice(0, 300) : '';
+        config.expired = config.apiConnected && row.expired === true;
         config.autoStock = row.auto_stock === true;
         config.stockReserve = Math.max(0, Math.floor(Number(row.stock_reserve) || 0));
         config.stockCap = row.stock_cap == null ? null : Math.max(0, Math.floor(Number(row.stock_cap) || 0));

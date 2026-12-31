@@ -1606,6 +1606,7 @@
         <button type="button" class="stock-step" data-stock-step="1" data-stock-id="${id}" aria-label="Aumentar estoque de ${name}">+</button>
       </div>
       ${Store.isActive(product) ? warning : ''}
+      ${product.reserved ? `<span class="cell-note" title="Pedido feito em uma loja e ainda não pago. Para não vender a mesma peça duas vezes, as lojas já mostram ${product.reserved} a menos.">${plural(product.reserved, 'reservada', 'reservadas')}, esperando pagamento</span>` : ''}
       ${waiting ? `<span class="cell-note" title="Já foram vendidos, mas ainda não saíram daqui. Por isso não entram no número à venda.">+ ${plural(waiting, 'vendido', 'vendidos')} para enviar</span>` : ''}`;
   }
 
@@ -2562,6 +2563,9 @@
   function marketSituation(market) {
     const config = Store.state.marketplaces[market.id];
     const state = Integrations.channelState(market.id);
+    if (config.expired) {
+      return { tone: 'red', label: 'Autorização vencida', text: 'Nenhuma venda entra até você conectar de novo. As vendas deste período entram assim que conectar.' };
+    }
     if (config.apiConnected && !config.enabled) {
       return { tone: 'amber', label: 'Pausada', text: 'Não recebe vendas nem corrige quantidades.' };
     }
@@ -2628,6 +2632,7 @@
       const situation = marketSituation(market);
       const fees = config.fees || { commissionPct: 0, fixedFee: 0 };
       const live = config.apiConnected === true;
+      const state = Integrations.channelState(market.id);
       const stats = Integrations.listingStats(market.id);
       const notes = [
         stats.wrong ? `${stats.wrong} com quantidade errada` : '',
@@ -2636,15 +2641,15 @@
       ].filter(Boolean);
 
       let primary;
-      if (live) {
+      if (live && !config.expired) {
         primary = `<button type="button" class="btn btn-soft btn-sm" data-market-sync="${market.id}">
               <svg class="icon"><use href="#i-refresh"/></svg>
               Buscar agora
             </button>`;
-      } else if (Integrations.channelState(market.id).ready) {
+      } else if (live || state.ready) {
         primary = `<button type="button" class="btn btn-primary btn-sm" data-market-connect="${market.id}">
               <svg class="icon"><use href="#i-link"/></svg>
-              Conectar
+              ${live ? 'Conectar de novo' : 'Conectar'}
             </button>`;
       } else {
         primary = `<button type="button" class="btn btn-soft btn-sm" data-market-open="${market.id}">
@@ -2653,7 +2658,7 @@
       }
 
       return `
-        <article class="market-card ${live ? 'is-online' : ''}">
+        <article class="market-card ${live && !config.expired ? 'is-online' : ''}">
           <header class="market-head">
             <div class="market-id">
               ${marketplaceLogo(market, 'lg')}
@@ -2681,7 +2686,7 @@
               <dd class="market-fee-value">${utils.formatNumber(fees.commissionPct)}% + ${utils.formatMoney(fees.fixedFee)} por unidade</dd>
             </div>
             ${notes.length ? `<div class="full"><dt>Resolver</dt><dd><button type="button" class="text-btn is-alert" data-listings-channel="${market.id}">${notes.join(' · ')}</button></dd></div>` : ''}
-            ${config.lastError ? `<div class="full"><dt>Último erro</dt><dd class="market-error">${escapeText(config.lastError)}</dd></div>` : ''}
+            ${config.lastError && !config.expired ? `<div class="full"><dt>Último erro</dt><dd class="market-error">${escapeText(config.lastError)}</dd></div>` : ''}
           </dl>
 
           <footer class="market-foot">
@@ -2708,6 +2713,14 @@
     const name = escapeText(market.name);
     const state = Integrations.channelState(market.id);
 
+    if (config.expired) {
+      return `
+        <p class="form-hint">${escapeText(marketSituation(market).text)}</p>
+        <button type="button" class="btn btn-primary btn-sm" data-market-connect="${market.id}">
+          <svg class="icon"><use href="#i-link"/></svg>
+          Conectar de novo
+        </button>`;
+    }
     if (config.apiConnected) {
       const expires = state.expires ? ` A autorização vale até ${utils.formatDateTime(state.expires).split(' ')[0].replace(',', '')}.` : '';
       return `

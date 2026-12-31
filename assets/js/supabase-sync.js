@@ -163,7 +163,7 @@
 
   // Foto e ficha não vão aqui: são gravadas na hora, em product-details.js.
   const PRODUCT_COLUMNS = 'id,sku,name,cost,extra_cost,price,stock,min_stock,competition_price,competition_url,'
-    + 'channel,channel_prices,situation,kit,photo_url,packaging,demo,created_at,updated_at';
+    + 'channel,channel_prices,situation,kit,reserved,photo_url,packaging,demo,created_at,updated_at';
 
   function productRow(product) {
     const tagged = product.situation && product.situation !== 'ativo' && !hasEngine();
@@ -196,6 +196,7 @@
       extraCost: Number(row.extra_cost || 0),
       price: Number(row.price || 0),
       stock: Number(row.stock || 0),
+      reserved: row.reserved,
       minStock: Number.isFinite(Number(row.min_stock)) ? Math.max(0, Math.floor(Number(row.min_stock))) : 0,
       competitionPrice: row.competition_price == null ? null : Number(row.competition_price),
       competitionUrl: row.competition_url || '',
@@ -281,6 +282,7 @@
       marginPct: row.margin_pct == null ? null : Number(row.margin_pct),
       status: row.status,
       externalId: row.external_id,
+      aliases: row.aliases,
       note: row.note || '',
       fulfillment: row.fulfillment,
       fulfillmentAt: row.fulfillment_at,
@@ -391,7 +393,8 @@
     stock_movements: {
       order: 'moved_at.desc',
       limit: 1000,
-      local: () => (Store().state.movements || []).map(movementToRow),
+      // Da mais antiga para a mais nova: "contei 5" e depois "vendi 1" tem que dar 4, não 5.
+      local: () => (Store().state.movements || []).map(movementToRow).reverse(),
       label: (row) => `Movimentação de ${row.sku}`,
       appendOnly: true,
       // Insere ignorando o que já existe (não exige permissão de alterar).
@@ -434,9 +437,8 @@
 
   /* --------------------------- envio --------------------------- */
 
-  async function pushTable(name, known) {
+  async function pushTable(name, known, rows) {
     const spec = TABLES[name];
-    const rows = spec.local();
     const before = known || {};
     const changed = rows.filter((row) => (spec.appendOnly ? !before[row.id] : before[row.id] !== fingerprint(row)));
     const rejected = [];
@@ -493,10 +495,13 @@
     const rejected = [];
     let total = 0;
     let deleted = 0;
-    for (const name of Object.keys(TABLES)) {
+    // Retrato de agora: a venda feita durante o envio vai inteira na próxima volta. Senão a baixa
+    // dela iria sem a venda, e o banco recusaria.
+    const now = Object.entries(TABLES).map(([name, spec]) => [name, spec.local()]);
+    for (const [name, rows] of now) {
       let out;
       try {
-        out = await pushTable(name, hashes[name]);
+        out = await pushTable(name, hashes[name], rows);
       } catch (error) {
         if (TABLES[name].optional && isMissingTable(error)) continue;
         throw error;
@@ -885,12 +890,16 @@
         refresh();
       }
     });
-    window.addEventListener('storage', (event) => {
-      if (event.key !== window.ERP.STORAGE_KEY || !event.newValue) return;
-      Store().reload();
-      if (handlers.onReload) handlers.onReload();
-    });
+    window.addEventListener('storage', onOtherTab);
     return first;
+  }
+
+  /** Outra aba gravou. Se ela ainda não enviou, a leitura que esta aba estiver fazendo já ficou velha. */
+  function onOtherTab(event) {
+    if (event.key !== window.ERP.STORAGE_KEY || !event.newValue) return;
+    if (hasPendingPush()) changeSeq += 1;
+    Store().reload();
+    if (handlers.onReload) handlers.onReload();
   }
 
   Store().setLedger(hasEngine());
@@ -916,7 +925,7 @@
     hasEngine,
     get live() { return live; },
     _internals: {
-      fingerprint, markDirty, productRow, productFromRow, cashRow, saleRow, saleFromRow, movementToRow, movementFromRow, MAPS, TABLES
+      fingerprint, markDirty, onOtherTab, productRow, productFromRow, cashRow, saleRow, saleFromRow, movementToRow, movementFromRow, MAPS, TABLES
     }
   };
 })();

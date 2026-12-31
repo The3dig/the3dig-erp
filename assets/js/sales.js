@@ -426,10 +426,11 @@
   function renderLines() {
     $('#saleLines').innerHTML = lines.map((l, i) => {
       const product = productOf(l);
-      const short = l.qty > product.stock;
+      const free = Math.max(0, Store.freeStock(product));
+      const short = l.qty > free;
       return `
         <div class="sale-line">
-          <div class="sale-line-name"><strong>${esc(product.name)}</strong><span class="small ${short ? 'cash-neg' : 'muted'}">${short ? `só tem ${Math.max(0, product.stock)} para vender` : `${plural(product.stock, 'disponível', 'disponíveis')}`}</span></div>
+          <div class="sale-line-name"><strong>${esc(product.name)}</strong><span class="small ${short ? 'cash-neg' : 'muted'}">${short ? `só tem ${free} para vender` : plural(free, 'disponível', 'disponíveis')}</span></div>
           <label class="field"><span>Qtd</span><input type="number" min="1" step="1" inputmode="numeric" value="${l.qty}" data-line-qty="${i}"></label>
           <label class="field"><span>Preço (R$)</span><input type="text" inputmode="decimal" value="${l.unitPrice.toFixed(2).replace('.', ',')}" data-line-price="${i}"></label>
           <button type="button" class="icon-btn danger" data-line-remove="${i}" aria-label="Remover ${esc(product.name)}"><svg class="icon"><use href="#i-trash"/></svg></button>

@@ -22,6 +22,7 @@
     const unlinked = S.sales.filter(Sales.isUnlinked);
     const returning = S.sales.filter(Sales.isReturning);
     const listings = Listings.counts();
+    const stuck = Object.values(S.marketplaces).filter((m) => m.apiConnected && m.enabled && m.lastError);
     const due = (direction) => S.cashEntries.filter((e) => e.direction === direction && e.status === 'previsto' && e.entryDate <= today);
     const total = (list, key) => money(list.reduce((sum, item) => sum + item[key], 0));
     const payable = due('out');
@@ -30,16 +31,17 @@
     const restock = Analytics.stockCoverage(S.products, S.sales, { windowDays: 30, leadTimeDays: 15, coverDays: 30 })
       .filter((c) => c.suggestion > 0 && (c.risk === 'ruptura' || c.risk === 'critico'));
     return [
-      { key: 'oversold', count: oversold.length, tone: 'red', label: 'vendidos sem ter no estoque', sub: 'compre para entregar ou cancele', action: () => App.showProducts('repor') },
-      { key: 'ship', count: toShip.length, tone: hurry ? 'red' : 'blue', label: 'pedidos a enviar', sub: hurry ? `${hurry} com prazo até amanhã` : (ready ? `${ready} já separados` : 'separe e despache'), action: () => { go('sales'); Sales.showToShip(); } },
-      { key: 'unlinked', count: unlinked.length, tone: 'red', label: 'pedidos sem produto', sub: 'diga qual é para baixar o estoque', action: () => { go('sales'); Sales.showOnly('unlinked'); } },
-      { key: 'returning', count: returning.length, tone: 'amber', label: 'cancelados depois de enviados', sub: 'a peça voltou para você?', action: () => { go('sales'); Sales.showOnly('returning'); } },
-      { key: 'listings', count: listings.errado, tone: 'amber', label: 'anúncios com quantidade errada', sub: 'corrija antes que vendam', action: () => { go('listings'); Listings.show({ filter: 'errado' }); } },
-      { key: 'refused', count: listings.erro, tone: 'red', label: 'anúncios que a loja não deixou corrigir', sub: 'veja o motivo', action: () => { go('listings'); Listings.show({ filter: 'erro' }); } },
-      { key: 'pay', count: payable.length, tone: 'red', label: 'contas a pagar vencidas ou hoje', sub: total(payable, 'amount'), action: () => go('cash') },
-      { key: 'receive', count: receivable.length, tone: 'amber', label: 'valores a receber atrasados', sub: total(receivable, 'amount'), action: () => go('cash') },
-      { key: 'restock', count: restock.length, tone: 'red', label: 'produtos para repor já', sub: 'acabam antes do fornecedor entregar', action: () => { go('purchases'); Purchases.showTab('restock'); } },
-      { key: 'purchases', count: openPurchases.length, tone: 'gray', label: 'compras em aberto', sub: total(openPurchases, 'total'), action: () => { go('purchases'); Purchases.showTab('orders'); } }
+      { key: 'stuck', count: stuck.length, tone: 'red', label: ['loja com problema', 'lojas com problema'], sub: (stuck[0] || {}).lastError, action: () => go('marketplaces') },
+      { key: 'oversold', count: oversold.length, tone: 'red', label: ['vendido sem ter no estoque', 'vendidos sem ter no estoque'], sub: 'compre para entregar ou cancele', action: () => App.showProducts('repor') },
+      { key: 'ship', count: toShip.length, tone: hurry ? 'red' : 'blue', label: ['pedido a enviar', 'pedidos a enviar'], sub: hurry ? `${hurry} com prazo até amanhã` : (ready ? `${ready} já ${ready === 1 ? 'separado' : 'separados'}` : 'separe e despache'), action: () => { go('sales'); Sales.showToShip(); } },
+      { key: 'unlinked', count: unlinked.length, tone: 'red', label: ['pedido sem produto', 'pedidos sem produto'], sub: 'diga qual é para baixar o estoque', action: () => { go('sales'); Sales.showOnly('unlinked'); } },
+      { key: 'returning', count: returning.length, tone: 'amber', label: ['cancelado depois de enviado', 'cancelados depois de enviados'], sub: 'a peça voltou para você?', action: () => { go('sales'); Sales.showOnly('returning'); } },
+      { key: 'listings', count: listings.errado, tone: 'amber', label: ['anúncio com quantidade errada', 'anúncios com quantidade errada'], sub: 'corrija antes que vendam', action: () => { go('listings'); Listings.show({ filter: 'errado' }); } },
+      { key: 'refused', count: listings.erro, tone: 'red', label: ['anúncio que a loja não deixou corrigir', 'anúncios que a loja não deixou corrigir'], sub: 'veja o motivo', action: () => { go('listings'); Listings.show({ filter: 'erro' }); } },
+      { key: 'pay', count: payable.length, tone: 'red', label: ['conta a pagar vencida ou hoje', 'contas a pagar vencidas ou hoje'], sub: total(payable, 'amount'), action: () => go('cash') },
+      { key: 'receive', count: receivable.length, tone: 'amber', label: ['valor a receber atrasado', 'valores a receber atrasados'], sub: total(receivable, 'amount'), action: () => go('cash') },
+      { key: 'restock', count: restock.length, tone: 'red', label: ['produto para repor já', 'produtos para repor já'], sub: 'acabam antes do fornecedor entregar', action: () => { go('purchases'); Purchases.showTab('restock'); } },
+      { key: 'purchases', count: openPurchases.length, tone: 'gray', label: ['compra em aberto', 'compras em aberto'], sub: total(openPurchases, 'total'), action: () => { go('purchases'); Purchases.showTab('orders'); } }
     ];
   }
 
@@ -53,7 +55,7 @@
         ${items.map((i) => `
           <button type="button" class="pending-item tone-${i.tone}" data-pending="${i.key}">
             <strong>${i.count}</strong>
-            <span>${esc(i.label)}<em>${esc(i.sub)}</em></span>
+            <span>${esc(i.label[i.count === 1 ? 0 : 1])}<em>${esc(i.sub)}</em></span>
             <svg class="icon"><use href="#i-chevron"/></svg>
           </button>`).join('')}
       </div>` : `
