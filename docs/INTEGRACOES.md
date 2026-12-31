@@ -99,7 +99,8 @@ em 180 dias.
 ### TikTok Shop — sem ligação por enquanto
 
 O TikTok só libera para lojas com gerente de conta. Enquanto isso os anúncios ficam anotados à mão em
-**Anúncios**, e o ERP mostra qual quantidade corrigir em cada um.
+**Anúncios**. Ao registrar a venda no ERP, a quantidade anotada desce junto (o TikTok já baixou a dele).
+O ERP só pede correção quando a loja mostra mais do que deveria, ou menos da metade.
 
 ## Se algo der errado
 
