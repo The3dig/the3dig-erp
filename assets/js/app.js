@@ -186,6 +186,7 @@
     els.cashDescription = $('#cashDescription');
     els.cashChannel = $('#cashChannel');
     els.cashCategory = $('#cashCategory');
+    els.cashDirection.addEventListener('change', () => fillCashCategories(els.cashCategory.value));
     els.cashDate = $('#cashDate');
     els.cashNote = $('#cashNote');
     els.cashFormError = $('#cashFormError');
@@ -1195,7 +1196,8 @@
         value: utils.formatNumber(toShip.length),
         sub: late
           ? plural(late, 'pedido atrasado', 'pedidos atrasados')
-          : (toShip.length ? 'dentro do prazo' : 'nenhum pedido esperando'),
+          : (!toShip.length ? 'nenhum pedido esperando'
+            : (toShip.every((sale) => sale.shipBy) ? 'dentro do prazo' : 'veja o prazo no app da loja')),
         icon: 'i-truck',
         tone: 'blue'
       }),
@@ -2403,6 +2405,20 @@
      Marketplaces
      --------------------------------------------------------- */
 
+  const CASH_CATEGORIES = {
+    in: ['Venda', 'Aporte', 'Saldo inicial', 'Outros'],
+    out: ['Compra de estoque', 'Embalagem', 'Taxa de marketplace', 'Imposto', 'Energia', 'Viagem', 'Outros']
+  };
+
+  /** Entrada e saída têm categorias próprias: compra lançada como venda estraga o resultado do mês. */
+  function fillCashCategories(chosen) {
+    const isOut = els.cashDirection.value === 'out';
+    const names = CASH_CATEGORIES[isOut ? 'out' : 'in'];
+    els.cashCategory.innerHTML = names.map((name) => `<option>${name}</option>`).join('');
+    els.cashCategory.value = names.includes(chosen) ? chosen : names[0];
+    els.cashDescription.placeholder = isOut ? 'Ex: compra de pomadas' : 'Ex: venda da pomada para um vizinho';
+  }
+
   function openCashDialog(entryId) {
     els.cashForm.reset();
     els.cashFormError.textContent = '';
@@ -2424,7 +2440,8 @@
       els.cashAmount.value = entry.amount.toFixed(2).replace('.', ',');
       els.cashDescription.value = entry.description;
       els.cashChannel.value = entry.channel || '';
-      els.cashCategory.value = entry.category || 'Outros';
+      const known = CASH_CATEGORIES[entry.direction === 'out' ? 'out' : 'in'].includes(entry.category);
+      fillCashCategories(known ? entry.category : 'Outros');
       els.cashDate.value = entry.entryDate;
       els.cashNote.value = entry.note || '';
       if (entry.receiptUrl && els.cashReceiptCurrent) {
@@ -2435,7 +2452,7 @@
     } else {
       els.cashDirection.value = 'in';
       els.cashStatus.value = 'realizado';
-      els.cashCategory.value = 'Venda';
+      fillCashCategories();
       els.cashDate.value = utils.dateKey(new Date());
       els.cashDialogTitle.textContent = 'Novo lançamento';
     }
@@ -2578,11 +2595,14 @@
     if (state.ready) {
       return { tone: 'amber', label: 'Pronta para ligar', text: 'Falta só você autorizar com a conta da loja.' };
     }
+    if ((state.saved || []).length) {
+      return { tone: 'amber', label: 'Falta uma chave', text: 'Falta só colar uma chave do aplicativo da loja.' };
+    }
     return {
       tone: 'gray',
       label: 'Não ligada',
       text: Integrations.isSupported(market.id)
-        ? 'Por enquanto as vendas são registradas à mão. Toque em Como ligar para entrarem sozinhas.'
+        ? 'Por enquanto as vendas são registradas à mão. Ligue a loja para entrarem sozinhas.'
         : Integrations.guide(market.id).note
     };
   }
@@ -2709,9 +2729,29 @@
     return utils.escapeHtml(value);
   }
 
+  const marketKeyFields = (market, fields, hint) => `
+      <div class="field-row">${fields.map((field) => `
+        <label class="field">
+          <span>${escapeText(field.label)}</span>
+          <input type="password" data-market-key="${field.name}" placeholder="${hint}" autocomplete="off" spellcheck="false">
+        </label>`).join('')}
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" data-market-keys="${market.id}">
+        <svg class="icon"><use href="#i-lock"/></svg>
+        ${fields.length === 1 ? 'Guardar a chave' : 'Guardar as chaves'}
+      </button>`;
+
+  /** Chave colada errada, ou renovada no site da loja: dá para trocar com a loja ligada ou não. */
+  const marketKeySwap = (market, guide) => (guide.isNew ? '' : `
+      <details class="market-keys">
+        <summary>Trocar a chave</summary>
+        ${marketKeyFields(market, guide.fields, 'Vazio: fica como está')}
+      </details>`);
+
   function renderMarketConnectBox(market, config) {
     const name = escapeText(market.name);
     const state = Integrations.channelState(market.id);
+    const guide = Integrations.guide(market.id);
 
     if (config.expired) {
       return `
@@ -2719,7 +2759,8 @@
         <button type="button" class="btn btn-primary btn-sm" data-market-connect="${market.id}">
           <svg class="icon"><use href="#i-link"/></svg>
           Conectar de novo
-        </button>`;
+        </button>
+        ${marketKeySwap(market, guide)}`;
     }
     if (config.apiConnected) {
       const expires = state.expires ? ` A autorização vale até ${utils.formatDateTime(state.expires).split(' ')[0].replace(',', '')}.` : '';
@@ -2734,41 +2775,33 @@
             <svg class="icon"><use href="#i-tag"/></svg>
             Mandar os preços do ERP
           </button>
-        </div>`;
+        </div>
+        ${marketKeySwap(market, guide)}`;
     }
 
-    const guide = Integrations.guide(market.id);
     const note = guide.note ? `<p class="form-hint">${escapeText(guide.note)}</p>` : '';
-    if (!guide.fields.length) return note;
+    if (!Integrations.isSupported(market.id)) return note;
     if (state.online === false) {
       return `<p class="form-hint">O servidor das lojas ainda não foi publicado. Assim que ele entrar no ar, o botão de ligar aparece aqui.</p>${note}`;
     }
     if (state.ready) {
       return `
-        ${note}
-        <ol class="guide-steps">${guide.steps.map((step) => `<li>${escapeText(step)}</li>`).join('')}</ol>
+        <ol class="guide-steps">${guide.connect.map((step) => `<li>${escapeText(step)}</li>`).join('')}</ol>
         <button type="button" class="btn btn-primary btn-sm" data-market-connect="${market.id}">
           <svg class="icon"><use href="#i-link"/></svg>
           Conectar com ${name}
-        </button>`;
+        </button>
+        ${marketKeySwap(market, guide)}`;
     }
     return `
       ${note}
-      <ol class="guide-steps">${guide.steps.map((step) => `<li>${escapeText(step)}</li>`).join('')}</ol>
-      <dl class="guide-links">
+      <ol class="guide-steps">${guide.setup.map((step) => `<li>${escapeText(step)}</li>`).join('')}</ol>
+      ${guide.site ? `<p><a class="btn btn-ghost btn-sm" href="${guide.site[1]}" target="_blank" rel="noopener"><svg class="icon"><use href="#i-link"/></svg>${escapeText(guide.site[0])}</a></p>` : ''}
+      ${guide.isNew ? `<dl class="guide-links">
         <div><dt>Endereço de retorno</dt><dd><code>${escapeText(guide.returnUrl)}</code></dd></div>
         <div><dt>Endereço de avisos</dt><dd><code>${escapeText(guide.noticeUrl)}</code></dd></div>
-      </dl>
-      <div class="field-row">${guide.fields.map((field) => `
-        <label class="field">
-          <span>${escapeText(field.label)}</span>
-          <input type="password" data-market-key="${field.name}" autocomplete="off" spellcheck="false">
-        </label>`).join('')}
-      </div>
-      <button type="button" class="btn btn-primary btn-sm" data-market-keys="${market.id}">
-        <svg class="icon"><use href="#i-lock"/></svg>
-        Guardar as chaves
-      </button>`;
+      </dl>` : ''}
+      ${marketKeyFields(market, guide.missing, '')}`;
   }
 
   async function handleMarketKeys(marketId, button) {
@@ -2777,14 +2810,14 @@
       if (input.value.trim()) keys[input.dataset.marketKey] = input.value.trim();
     });
     if (!Object.keys(keys).length) {
-      els.marketFormError.textContent = 'Cole as chaves que a loja entregou.';
+      els.marketFormError.textContent = 'Cole a chave que a loja mostrou.';
       return;
     }
     try {
       await withBusy(button, 'Guardando…', () => Integrations.saveKeys(marketId, keys));
       openMarketDialog(marketId);
       renderAll();
-      Toast.success('Chaves guardadas', 'Agora é só conectar a loja.');
+      Toast.success('Chave guardada', Store.state.marketplaces[marketId].apiConnected ? 'Já está valendo.' : 'Agora é só conectar a loja.');
     } catch (error) {
       els.marketFormError.textContent = error.message;
     }

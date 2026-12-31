@@ -7,21 +7,23 @@
   const COLUMNS = 'id,channel,item_id,variation_id,sku,erp_sku,title,price,stock,wanted,status,permalink,source,sync_state,sync_error,synced_at,locked,extra';
 
   /*
-   * Como ligar cada loja. `fields` são as chaves que a própria loja entrega para quem cadastra o
-   * aplicativo: a pessoa cola aqui e elas vão direto para o cofre do servidor.
+   * Como ligar cada loja. `setup` é o que fazer antes de ter as chaves; `fields` são as chaves que a
+   * própria loja entrega para quem cadastra o aplicativo: a pessoa cola aqui e elas vão direto para
+   * o cofre do servidor.
    */
   const GUIDES = {
     mercadolivre: {
-      steps: [
-        'Toque em Conectar.',
-        'No site do Mercado Livre, entre com a conta da loja e toque em Permitir.',
-        'Você volta para o ERP com a loja ligada.'
+      setup: [
+        'Abra o site abaixo e entre com a conta da loja.',
+        'Em Minhas aplicações, abra o aplicativo do ERP e toque em Mostrar ao lado de Client Secret, a chave secreta.',
+        'Copie, cole aqui e toque em Guardar. Depois é só conectar.'
       ],
+      site: ['Abrir o Mercado Livre Developers', 'https://developers.mercadolivre.com.br/devcenter'],
       fields: [['client_id', 'ID do aplicativo'], ['client_secret', 'Chave secreta']]
     },
     magalu: {
       note: 'Precisa do login da empresa (CNPJ) no Magalu.',
-      steps: [
+      setup: [
         'Em developers.magalu.com, crie um aplicativo com a conta da loja.',
         'Use o endereço de retorno abaixo.',
         'Cole aqui as duas chaves que o Magalu mostrar.'
@@ -30,7 +32,7 @@
     },
     shopee: {
       note: 'A Shopee só aceita loja com CNPJ e pelo menos 1 venda concluída nos últimos 30 dias. A aprovação leva de 1 a 2 dias.',
-      steps: [
+      setup: [
         'Em open.shopee.com, cadastre-se como "Registered Business Seller".',
         'Crie um aplicativo do tipo "Seller In House System" com o endereço de retorno abaixo.',
         'Depois de aprovado, cole aqui as chaves.'
@@ -39,7 +41,7 @@
     },
     amazon: {
       note: 'A Amazon só libera para conta no plano Profissional, e a aprovação costuma passar de 2 semanas.',
-      steps: [
+      setup: [
         'No Seller Central, abra Apps e serviços → Desenvolver apps e peça acesso como desenvolvedor privado.',
         'Com o acesso aprovado, crie o aplicativo e autorize a sua própria loja.',
         'Cole aqui as chaves.'
@@ -48,10 +50,10 @@
     },
     tiktok: {
       note: 'O TikTok só libera a ligação para lojas que têm gerente de conta. Enquanto isso, anote os anúncios no ERP: ele mostra qual quantidade corrigir.',
-      steps: [],
+      setup: [],
       fields: []
     },
-    shein: { note: 'Esta loja ainda não tem ligação automática no ERP.', steps: [], fields: [] }
+    shein: { note: 'Esta loja ainda não tem ligação automática no ERP.', setup: [], fields: [] }
   };
 
   let listings = [];
@@ -118,17 +120,28 @@
 
   function guide(channel) {
     const found = GUIDES[channel] || GUIDES.shein;
+    const state = channelState(channel);
+    const saved = state.saved || [];
+    const fields = found.fields.map(([name, label]) => ({ name, label }));
     return {
       note: found.note || '',
-      steps: found.steps,
-      fields: found.fields.map(([name, label]) => ({ name, label })),
-      returnUrl: `${base().url}/retorno/${channel}`,
-      noticeUrl: `${base().url}/aviso/${channel}`
+      setup: found.setup,
+      site: found.site || null,
+      connect: [
+        'Toque em Conectar.',
+        'No site da loja, entre com a conta da loja e autorize.',
+        'Você volta para o ERP com a loja ligada.'
+      ],
+      fields,
+      missing: fields.filter((field) => !saved.includes(field.name)),
+      isNew: !saved.length, // aplicativo ainda por criar: precisa dos endereços
+      returnUrl: state.returnUrl || `${base().url}/retorno/${channel}`,
+      noticeUrl: state.noticeUrl || `${base().url}/aviso/${channel}`
     };
   }
 
   /** Dá para ligar esta loja? (falso: a loja não oferece ligação para nós) */
-  const isSupported = (channel) => guide(channel).fields.length > 0;
+  const isSupported = (channel) => (GUIDES[channel] || GUIDES.shein).fields.length > 0;
 
   async function connect(channel) {
     const data = await call('connect', { channel, returnUrl: window.location.origin + window.location.pathname });
@@ -202,7 +215,7 @@
       if (!product) return out;
       const cap = limits.stockCap == null ? Infinity : limits.stockCap;
       const to = Store().isActive(product)
-        ? Math.max(0, Math.min(cap, product.stock - (limits.stockReserve || 0)))
+        ? Math.max(0, Math.min(cap, Store().freeStock(product) - (limits.stockReserve || 0)))
         : 0;
       if (to !== listing.stock) out.push({ listing, from: listing.stock, to });
       return out;
