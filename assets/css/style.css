@@ -4176,6 +4176,17 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
   font-weight: 600;
 }
 .video-list { display: grid; gap: 6px; font-size: 13px; }
+.video-list li { display: flex; align-items: center; gap: 8px; }
+.video-list li > a:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-status { display: flex; align-items: center; gap: 10px; padding: 11px 13px; border-radius: 10px; font-size: 13px; font-weight: 550; line-height: 1.45; }
+.photo-status .icon { flex-shrink: 0; width: 18px; height: 18px; }
+.photo-status.is-ok { background: var(--green-soft); color: #047857; }
+.photo-status.is-wait { background: var(--amber-soft); color: #b45309; }
+.photo-status.is-no { background: var(--surface-2); color: var(--ink-2); }
+.photo-send { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-kept summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.photo-kept[open] summary { margin-bottom: 10px; }
+.photo-kept .photo-tile img { opacity: .6; }
 
 /* ---------- Lojas ---------- */
 
@@ -4229,6 +4240,43 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .listing-actions { display: flex; align-items: center; gap: 6px; }
 .listing-actions .icon-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .hands-off { margin-top: 10px; font-size: 13px; font-weight: 550; color: var(--ink-2); }
+
+/* ---------- Controle ---------- */
+
+#controlBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+#controlBody .page-head, #controlBody .seg-tabs { margin-bottom: 0; }
+.control-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.control-marks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.control-stores { display: flex; gap: 4px; }
+.control-stores img { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
+.control-tasks { padding-bottom: 8px; }
+.task-group { display: flex; align-items: center; gap: 7px; padding: 10px 20px 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+.task-group.is-agora { color: var(--brand); }
+.task-group.is-voce { color: #b45309; }
+.task-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: start; gap: 12px; padding: 9px 20px; }
+.task-row .status-pill { margin-top: 1px; }
+.task-row .icon-btn { grid-column: 4; margin-top: -3px; }
+.task-check {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: transparent;
+  cursor: pointer;
+}
+.task-check .icon { width: 15px; height: 15px; }
+.task-check:hover { border-color: var(--green); color: var(--green); }
+.task-check[aria-pressed="true"] { border-color: var(--green); background: var(--green); color: #fff; }
+.task-check:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.task-text { display: grid; gap: 1px; min-width: 0; }
+.task-text strong { font-size: 13.5px; font-weight: 600; }
+.task-text span { font-size: 12.5px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+.task-row.is-done .task-text strong { font-weight: 500; color: var(--muted); }
+.task-done { padding-top: 6px; }
+.task-done summary { padding: 8px 20px; cursor: pointer; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 
 /* ---------- Subir em lote ---------- */
 
@@ -4302,6 +4350,15 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
   .listing-actions { grid-column: 1 / -1; }
   .listing-actions .btn { flex: 1; height: 36px; }
   .listing-stores { grid-column: 2 / -1; }
+
+  .control-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .control-row .listing-actions .btn { height: 40px; }
+  .task-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 14px; }
+  .task-row .status-pill { grid-column: 2; grid-row: 2; justify-self: start; }
+  .task-row .icon-btn { grid-column: 3; grid-row: 1; }
+  .task-row .task-check { grid-row: span 2; width: 30px; height: 30px; }
+  .task-group, .task-done summary { padding-left: 14px; padding-right: 14px; }
+  .photo-send .btn { flex: 1 1 100%; height: 42px; }
 
   .bulk-row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px; }
   .bulk-row .listing-info { grid-column: 1 / -1; grid-row: 2; }
