@@ -1,8 +1,8 @@
-/* The3dig ERP — janela do produto: situação, kit, fotos, vídeo e ficha técnica. */
+/* The3dig ERP — janela do produto: situação, kit, lojas, fotos, vídeo e ficha técnica. */
 (function () {
   'use strict';
 
-  const { Store, utils, Toast, Dialog, Photos, Thumb, SupabaseSync } = window.ERP;
+  const { Store, utils, Toast, Dialog, Photos, Marks, Thumb, SupabaseSync } = window.ERP;
   const esc = (v) => utils.escapeHtml(v);
   const $ = (id) => document.getElementById(id);
 
@@ -57,6 +57,14 @@
     if (!picked) return;
     kit.push({ sku: picked.sku, qty: 1 });
     renderKit();
+  }
+
+  /* ------------------------------- lojas ------------------------------- */
+
+  function renderStores() {
+    $('storesBox').innerHTML = product
+      ? Marks.rows(product)
+      : '<p class="form-hint">Salve o produto primeiro. Depois é só abrir de novo e ver como está em cada loja.</p>';
   }
 
   /* ------------------------------- fotos ------------------------------- */
@@ -278,6 +286,7 @@
     loaded = null;
     renderSituation();
     renderKit();
+    renderStores();
     renderPhotos();
     renderSheet();
   }
@@ -372,5 +381,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else bind();
 
-  window.ERP.ProductDetails = { fill, show, read, saveSheet, sendSheets, validEan };
+  window.ERP.ProductDetails = { fill, show, read, renderStores, saveSheet, sendSheets, validEan };
 })();

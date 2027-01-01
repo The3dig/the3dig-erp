@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const { Store, utils, Toast, Dialog, Thumb, Integrations, MARKETPLACES } = window.ERP;
+  const { Store, utils, Toast, Dialog, Thumb, Integrations, Marks, MARKETPLACES } = window.ERP;
   const esc = (v) => utils.escapeHtml(v);
   const upper = (v) => String(v || '').trim().toUpperCase();
   const plural = (n, one, many) => `${utils.formatNumber(n)} ${n === 1 ? one : many}`;
@@ -71,6 +71,7 @@
       solto: `<strong>${now}</strong><span>sem produto</span>`,
       erro: `<strong>${now} → ${listing.wanted == null ? '?' : listing.wanted}</strong><span>a loja recusou</span>`
     }[state];
+    const perfect = product && Marks.check(product, listing.channel).state === 'perfeito';
     const actions = [
       state === 'solto' ? button('data-listing-link', listing.id, 'i-link', 'Ligar ao produto', 'btn-primary') : '',
       state === 'errado' && manual ? button('data-listing-fixed', listing.id, 'i-check', 'Já corrigi', 'btn-soft') : '',
@@ -88,7 +89,7 @@
         ${product ? Thumb(product) : '<span class="prod-avatar is-empty"><svg class="icon"><use href="#i-link"/></svg></span>'}
         <div class="listing-info">
           <strong>${esc(listing.title || (product && product.name) || listing.item_id)}</strong>
-          <span>${chip(listing.channel)} ${esc(listing.sku || 'sem código')}${listing.price ? ` · ${utils.formatMoney(listing.price)}` : ''}${listing.item_id ? ` · nº ${esc(listing.item_id)}` : ''}</span>
+          <span>${chip(listing.channel)} ${perfect ? `${Marks.pill('perfeito')} ` : ''}${esc(listing.sku || 'sem código')}${listing.price ? ` · ${utils.formatMoney(listing.price)}` : ''}${listing.item_id ? ` · nº ${esc(listing.item_id)}` : ''}</span>
           ${listing.sync_error ? `<span class="listing-error">${esc(listing.sync_error)}</span>` : ''}
         </div>
         <div class="listing-qty">${quantity}</div>
