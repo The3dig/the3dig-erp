@@ -1631,6 +1631,18 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   color: var(--muted);
 }
 
+.channel-days {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  margin: 10px 12px 0;
+  padding: 3px;
+  border-radius: 9px;
+  background: #eef0f3;
+}
+
+.channel-days .seg-tab { padding: 0 2px; }
+
 .channel-dashboard-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

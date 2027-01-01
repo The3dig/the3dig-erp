@@ -65,6 +65,28 @@
   const PRODUCT_SORT_KEY = 'the3dig.products.sort';
   const PRODUCT_SORT_FIELDS = ['name', 'cost', 'stock'];
 
+  // Período de vendas e lucro no cartão de cada loja do painel (fica guardado no aparelho).
+  const CARD_DAYS_KEY = 'the3dig.dashboard.days';
+  const CARD_DAYS = [[1, 'Hoje'], [7, '7 dias'], [15, '15 dias'], [30, '30 dias']];
+  let cardDays = null;
+
+  function cardDaysOf(channelId) {
+    if (!cardDays) {
+      try { cardDays = JSON.parse(window.localStorage.getItem(CARD_DAYS_KEY) || 'null'); } catch (error) { /* preferência indisponível */ }
+      if (!cardDays || typeof cardDays !== 'object') cardDays = {};
+    }
+    return CARD_DAYS.some(([days]) => days === cardDays[channelId]) ? cardDays[channelId] : 1;
+  }
+
+  function setCardDays(channelId, days) {
+    cardDaysOf(channelId);
+    cardDays[channelId] = days;
+    try { window.localStorage.setItem(CARD_DAYS_KEY, JSON.stringify(cardDays)); } catch (error) { /* armazenamento indisponível */ }
+    renderChannelDashboard();
+    const button = els.channelDashboardGrid.querySelector(`[data-card-days="${channelId}:${days}"]`);
+    if (button) button.focus({ preventScroll: true });
+  }
+
   function loadProductSort() {
     try {
       const raw = window.localStorage.getItem(PRODUCT_SORT_KEY);
@@ -845,6 +867,13 @@
       return;
     }
 
+    const cardPeriod = target.closest('[data-card-days]');
+    if (cardPeriod) {
+      const [channelId, days] = cardPeriod.dataset.cardDays.split(':');
+      setCardDays(channelId, Number(days));
+      return;
+    }
+
     const marketOpen = target.closest('[data-market-open]');
     if (marketOpen) {
       openMarketDialog(marketOpen.dataset.marketOpen);
@@ -1302,7 +1331,9 @@
     if (!els.channelDashboardGrid) return;
 
     els.channelDashboardGrid.innerHTML = MARKETPLACES.map((market) => {
-      const metrics = Store.channelDashboard(market.id);
+      const days = cardDaysOf(market.id);
+      const when = days === 1 ? 'hoje' : `em ${days} dias`;
+      const metrics = Store.channelDashboard(market.id, days);
       const hasAttention = metrics.attention > 0;
       const hasProducts = metrics.products > 0;
       const status = metrics.status;
@@ -1336,16 +1367,20 @@
             <span class="status-pill tone-${tone}"><span class="dot"></span>${escapeText(statusLabel)}</span>
           </header>
 
+          <div class="channel-days" role="group" aria-label="Período das vendas: ${escapeText(market.name)}">
+            ${CARD_DAYS.map(([value, label]) => `<button type="button" class="seg-tab ${value === days ? 'is-active' : ''}" data-card-days="${market.id}:${value}" aria-pressed="${value === days}">${label}</button>`).join('')}
+          </div>
+
           <div class="channel-dashboard-metrics">
             <div>
-              <span>Vendas hoje</span>
+              <span>Vendas ${when}</span>
               <strong>${utils.formatMoney(metrics.revenue)}</strong>
               <em>${plural(metrics.orders, 'pedido', 'pedidos')} · ${plural(metrics.items, 'item', 'itens')}</em>
             </div>
             <div>
-              <span>Lucro hoje</span>
+              <span>Lucro ${when}</span>
               <strong>${utils.formatMoney(metrics.profit)}</strong>
-              <em>${utils.formatNumber(metrics.marginPct)}% líquido</em>
+              <em>${metrics.noProfit ? `falta o custo de ${plural(metrics.noProfit, 'venda', 'vendas')}` : `${utils.formatNumber(metrics.marginPct)}% líquido`}</em>
             </div>
           </div>
 
