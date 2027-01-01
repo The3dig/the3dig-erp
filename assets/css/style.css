@@ -4251,7 +4251,8 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .listing-row:last-child, .bulk-row:last-child { border-bottom: 0; }
 .listing-info { display: grid; gap: 2px; min-width: 0; }
 .listing-info strong { overflow: hidden; font-size: 13.5px; font-weight: 600; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
-.listing-info span { font-size: 12px; color: var(--muted); }
+.listing-info > span { font-size: 12px; color: var(--muted); }
+.listing-info .status-pill { height: 20px; vertical-align: middle; }
 .listing-info .listing-error { color: var(--red); }
 .store-chip {
   display: inline-flex;
@@ -4280,9 +4281,31 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 #controlBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 #controlBody .page-head, #controlBody .seg-tabs { margin-bottom: 0; }
 .control-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.control-marks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
-.control-stores { display: flex; gap: 4px; }
-.control-stores img { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
+.control-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+.store-progress-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(166px, 1fr)); gap: 10px; padding: 0 20px 18px; }
+.store-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.store-progress:hover { border-color: var(--brand); }
+.store-progress:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.store-progress.is-active { border-color: var(--brand); background: var(--brand-soft); }
+.store-progress-top { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.store-progress-top img { width: 20px; height: 20px; object-fit: contain; border-radius: 5px; }
+.store-progress-top strong { flex: 1; min-width: 0; font-weight: 600; line-height: 1.25; }
+.store-progress-top em { font-style: normal; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.store-progress .space-bar { display: block; height: 6px; }
+.store-progress .space-bar span { min-width: 0; background: var(--green); }
+.store-progress small { font-size: 12px; color: var(--muted); }
 .control-tasks { padding-bottom: 8px; }
 .task-group { display: flex; align-items: center; gap: 7px; padding: 10px 20px 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .task-group.is-agora { color: var(--brand); }
@@ -4311,6 +4334,63 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .task-row.is-done .task-text strong { font-weight: 500; color: var(--muted); }
 .task-done { padding-top: 6px; }
 .task-done summary { padding: 8px 20px; cursor: pointer; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+
+/* ---------- Marca do produto em cada loja ---------- */
+
+.mark-row { display: flex; gap: 7px; }
+.mark {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: #fff;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+button.mark { cursor: pointer; }
+button.mark:hover { border-color: var(--brand); }
+button.mark:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.mark img { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
+.mark .icon {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 14px;
+  height: 14px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  color: #fff;
+  stroke-width: 3.2;
+}
+.mark.is-perfeito { border-color: var(--green); }
+.mark.is-perfeito .icon { background: var(--green); }
+.mark.is-arrumar .icon { background: #d97706; }
+.mark.is-travado .icon { background: var(--blue); }
+.mark.is-sem img, .mark.is-fora img, .mark.is-naopode img { opacity: .4; filter: grayscale(1); }
+.mark.is-sem, .mark.is-fora { border-style: dashed; }
+
+.cp-perfect { width: 13px; height: 13px; padding: 2px; border-radius: 50%; background: var(--green); color: #fff; stroke-width: 3.4; }
+
+.mark-list { display: grid; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.mark-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.mark-list li:last-child { border-bottom: 0; }
+.mark-list .listing-info strong { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.mark-options { display: grid; gap: 10px; margin-bottom: 14px; }
 
 /* ---------- Subir em lote ---------- */
 
@@ -4385,7 +4465,15 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
   .listing-actions .btn { flex: 1; height: 36px; }
   .listing-stores { grid-column: 2 / -1; }
 
-  .control-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .control-row { grid-template-columns: auto minmax(0, 1fr); }
+  .mark-row { grid-column: 1 / -1; gap: 12px; }
+  .mark-row .mark { width: 36px; height: 36px; }
+  .mark-row .mark img { width: 22px; height: 22px; }
+  .mark-row .mark .icon { width: 17px; height: 17px; }
+  .store-progress-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 14px 14px; }
+  .store-progress-top { flex-wrap: wrap; }
+  .store-progress-top em { flex-basis: 100%; }
+  .mark-list .listing-actions { grid-column: auto; }
   .control-row .listing-actions .btn { height: 40px; }
   .task-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 14px; }
   .task-row .status-pill { grid-column: 2; grid-row: 2; justify-self: start; }

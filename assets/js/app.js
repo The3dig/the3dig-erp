@@ -414,11 +414,13 @@
       onResult: handleSyncResult,
       onSaving: () => setSyncChip('saving'),
       onListings: () => Integrations.listingsChanged(),
+      onMarks: () => window.ERP.Marks.changed(),
       onTasks: () => window.ERP.Control.changed(),
       onReload: renderAll
     });
     window.ERP.Control.refresh();
     Integrations.start(renderAll)
+      .then(() => window.ERP.Marks.load())
       .then(() => Alerts.start())
       .then(renderAlertStrip, (error) => console.error('Avisos:', error));
   }
@@ -1464,14 +1466,16 @@
 
   const plainMoney = (value) => Number(value || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  function channelChipHtml(entry) {
+  function channelChipHtml(entry, product) {
     const logoClass = entry.logo && /\.svg(\?|$)/i.test(entry.logo) ? ' is-svg' : '';
-    const title = `${entry.name}: vende por ${utils.formatMoney(entry.price)}, taxas ${utils.formatMoney(entry.fees)}, lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}% sobre o custo). Clique para mudar.`;
+    const perfect = window.ERP.Marks.check(product, entry.id).state === 'perfeito';
+    const title = `${entry.name}: vende por ${utils.formatMoney(entry.price)}, taxas ${utils.formatMoney(entry.fees)}, lucro ${utils.formatMoney(entry.profit)} (${formatPct(entry.marginPct)}% sobre o custo).${perfect ? ' O anúncio está perfeito.' : ''} Clique para mudar.`;
     return `
       <button type="button" class="cp-chip ${entry.profit >= 0 ? '' : 'bad'}" data-channel="${entry.id}" title="${utils.escapeHtml(title)}">
         <span class="cp-logo${logoClass}">${entry.logo ? `<img src="${entry.logo}" alt="${escapeText(entry.name)}">` : utils.escapeHtml(entry.short)}</span>
         <strong class="cp-price">${plainMoney(entry.price)}</strong>
         <span class="cp-profit">${entry.profit >= 0 ? '+' : '−'}${plainMoney(Math.abs(entry.profit))}</span>
+        ${perfect ? '<svg class="icon cp-perfect" aria-label="Anúncio perfeito"><use href="#i-check"/></svg>' : ''}
       </button>`;
   }
 
@@ -1613,7 +1617,7 @@
           ${extraCost > 0 ? `<span class="cell-note">compra ${plainMoney(product.cost)} + ${plainMoney(extraCost)}</span>` : ''}
         </td>
         <td class="col-channels">${entries.length
-          ? `<div class="cp-list">${entries.map(channelChipHtml).join('')}</div>`
+          ? `<div class="cp-list">${entries.map((entry) => channelChipHtml(entry, product)).join('')}</div>`
           : `<button type="button" class="text-btn" data-price-product="${id}">Colocar preço</button>`}</td>
         <td class="col-actions">
           <div class="prod-actions">
@@ -1673,7 +1677,7 @@
     });
   }
 
-  const PRODUCT_TABS = ['basic', 'pricing', 'photos', 'sheet'];
+  const PRODUCT_TABS = ['basic', 'pricing', 'stores', 'photos', 'sheet'];
 
   function setProductTab(tab) {
     const target = PRODUCT_TABS.includes(tab) ? tab : 'basic';

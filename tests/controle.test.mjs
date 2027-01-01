@@ -8,7 +8,7 @@ function open() {
   const { window, load } = makeBrowser();
   window.ERP.Store.load();
   window.ERP.Store.clearDemoData();
-  ['photos', 'integrations', 'control'].forEach((file) => load(`assets/js/${file}.js`));
+  ['photos', 'integrations', 'marks', 'control'].forEach((file) => load(`assets/js/${file}.js`));
   return window.ERP;
 }
 

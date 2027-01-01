@@ -1,9 +1,9 @@
-/* The3dig ERP — tela Controle: o que já está pronto em cada produto, o que falta e quem faz.
- * Serve para ninguém refazer foto que já existe e para saber de onde continuar. */
+/* The3dig ERP — tela Controle: o que já está pronto em cada produto e em cada loja, o que falta e quem faz.
+ * Serve para ninguém refazer foto ou anúncio que já existe e para saber de onde continuar. */
 (function () {
   'use strict';
 
-  const { Store, utils, Toast, Dialog, Thumb, Photos, Integrations, SupabaseSync, MARKETPLACES } = window.ERP;
+  const { Store, utils, Toast, Dialog, Thumb, Photos, Marks, SupabaseSync } = window.ERP;
   const esc = (v) => utils.escapeHtml(v);
   const upper = (v) => String(v || '').trim().toUpperCase();
   const plural = (n, one, many) => `${utils.formatNumber(n)} ${n === 1 ? one : many}`;
@@ -11,7 +11,7 @@
   const FRESH = 60000; // a tela aberta confere de novo depois disto
   const NOTHING = { ready: 0, waiting: 0, kept: 0, originals: 0, videos: 0 };
 
-  const view = { filter: null, query: '', limit: PAGE, showDone: false };
+  const view = { store: null, filter: null, query: '', limit: PAGE, showDone: false }; // store: loja aberta (null = fotos e vídeos)
   const sending = new Map(); // produto → andamento do envio das fotos
   let counts = null;  // código → quantas fotos de cada papel (null = ainda não li)
   let tasks = [];
@@ -47,6 +47,10 @@
     { id: 'pronta', label: 'Fotos prontas', has: (entry) => entry.photo === 'pronta' },
     { id: 'todos', label: 'Todos', has: () => true }
   ];
+
+  /** Com uma loja aberta, os filtros são as marcas dela. */
+  const STORE_FILTERS = [['arrumar', 'Falta arrumar'], ['sem', 'Sem anúncio'], ['perfeito', 'Perfeitos'], ['travado', 'Não mexer'], ['naopode', 'Não pode']]
+    .map(([id, label]) => ({ id, label, has: (entry) => Marks.check(entry.product, view.store).state === id }));
 
   /** Produtos ativos com a situação de cada um; o que tem na prateleira vem antes. */
   function board(products, byCode) {
@@ -137,35 +141,68 @@
   };
   const pill = ([tone, text]) => `<span class="status-pill tone-${tone}">${esc(text)}</span>`;
 
-  /** Lojas em que o produto está anunciado (só as que o ERP conhece). */
-  function storesOf(product) {
-    const here = new Set(Integrations.listings.filter((listing) => upper(listing.sku) === upper(product.sku)).map((listing) => listing.channel));
-    return MARKETPLACES.filter((market) => here.has(market.id))
-      .map((market) => (market.logo ? `<img src="${market.logo}" alt="${esc(market.name)}" title="Anunciado: ${esc(market.name)}">` : '')).join('');
+  /** O que mostrar do produto: a marca da loja aberta ou, sem loja, as fotos, o vídeo e o código. */
+  function marksHtml({ product, count, photo, missing }) {
+    if (view.store) {
+      const now = Marks.check(product, view.store);
+      return `${Marks.pill(now.state)} ${esc(Marks.detail(now))}`;
+    }
+    return [
+      pill(PHOTO[photo](count)),
+      photo === 'pronta' && count.waiting ? pill(['amber', `${count.waiting} para conferir`]) : '',
+      photo === 'pronta' ? pill(count.videos ? ['green', 'Vídeo'] : ['gray', 'Falta vídeo']) : '',
+      missing.includes('codigo') ? pill(['gray', 'Falta código']) : ''
+    ].join('');
   }
 
-  function rowHtml({ product, count, photo, missing }) {
+  function rowHtml(entry) {
+    const { product, photo } = entry;
     const id = esc(product.id);
     const busy = sending.get(product.id);
+    const now = view.store && Marks.check(product, view.store);
+    const button = now
+      ? (now.state === 'arrumar' && !now.trouble ? `<button type="button" class="btn btn-soft btn-sm" data-mark-perfect="${id}" data-mark-channel="${esc(view.store)}"><svg class="icon"><use href="#i-check"/></svg>Está perfeito</button>` : '')
+      : (['tirar', 'fazer'].includes(photo) ? `<button type="button" class="btn ${photo === 'tirar' ? 'btn-primary' : 'btn-soft'} btn-sm" data-control-send="${id}" ${busy ? 'disabled' : ''}><svg class="icon"><use href="#i-image"/></svg>${esc(busy || 'Mandar fotos')}</button>` : '');
+    const tab = now ? 'stores' : view.filter === 'codigo' ? 'sheet' : 'photos';
     return `
       <li class="listing-row control-row">
         ${Thumb(product)}
         <div class="listing-info">
           <strong>${esc(product.name)}</strong>
           <span>${esc(product.sku)} · ${Store.isKit(product) ? 'kit' : `${utils.formatNumber(product.stock)} em estoque`}</span>
-          <span class="control-marks">
-            ${pill(PHOTO[photo](count))}
-            ${photo === 'pronta' && count.waiting ? pill(['amber', `${count.waiting} para conferir`]) : ''}
-            ${photo === 'pronta' ? pill(count.videos ? ['green', 'Vídeo'] : ['gray', 'Falta vídeo']) : ''}
-            ${missing.includes('codigo') ? pill(['gray', 'Falta código']) : ''}
-          </span>
+          <span class="control-marks">${marksHtml(entry)}</span>
         </div>
-        <div class="control-stores">${storesOf(product)}</div>
+        <div class="mark-row">${Marks.icons(product)}</div>
         <div class="listing-actions">
-          ${['tirar', 'fazer'].includes(photo) ? `<button type="button" class="btn ${photo === 'tirar' ? 'btn-primary' : 'btn-soft'} btn-sm" data-control-send="${id}" ${busy ? 'disabled' : ''}><svg class="icon"><use href="#i-image"/></svg>${esc(busy || 'Mandar fotos')}</button>` : ''}
-          <button type="button" class="btn btn-ghost btn-sm" data-edit-product="${id}" data-edit-tab="${view.filter === 'codigo' ? 'sheet' : 'photos'}">Abrir</button>
+          ${button}
+          <button type="button" class="btn btn-ghost btn-sm" data-edit-product="${id}" data-edit-tab="${tab}">Abrir</button>
         </div>
       </li>`;
+  }
+
+  /** Um cartão por loja: quantos anúncios já estão perfeitos. Tocar abre a lista daquela loja. */
+  function storesHtml() {
+    const card = (market) => {
+      const now = Marks.progress(market.id);
+      const total = now.perfeito + now.arrumar;
+      const rest = [
+        now.arrumar ? plural(now.arrumar, 'falta arrumar', 'faltam arrumar') : '',
+        now.anunciar ? plural(now.anunciar, 'falta anunciar', 'faltam anunciar') : '',
+        now.travado ? plural(now.travado, 'travado', 'travados') : ''
+      ].filter(Boolean).join(' · ');
+      const open = view.store === market.id;
+      return `
+        <button type="button" class="store-progress ${open ? 'is-active' : ''}" data-control-store="${market.id}" aria-pressed="${open}">
+          <span class="store-progress-top">${market.logo ? `<img src="${market.logo}" alt="">` : ''}<strong>${esc(market.name)}</strong>${total ? `<em>${now.perfeito} de ${total}</em>` : ''}</span>
+          <span class="space-bar"><span style="width:${total ? Math.round((now.perfeito / total) * 100) : 0}%"></span></span>
+          <small>${now.fora ? 'Falta ligar esta loja' : rest || 'Tudo perfeito'}</small>
+        </button>`;
+    };
+    return `
+      <section class="card control-stores">
+        <div class="bulk-top"><div><h2>Anúncios perfeitos</h2><p class="page-sub">O que já está pronto em cada loja e ninguém precisa refazer. Toque em uma loja para ver a lista dela.</p></div></div>
+        <div class="store-progress-grid">${Marks.stores().map(card).join('')}</div>
+      </section>`;
   }
 
   function taskHtml(task) {
@@ -203,19 +240,24 @@
     tirar: ['Nenhuma foto esperando você', 'Todo produto ativo já tem pelo menos uma foto sua.'],
     fazer: ['Nada para fazer', 'Toda foto que você mandou já virou foto de anúncio.'],
     video: ['Nenhum vídeo faltando', 'Todo produto com foto pronta já tem vídeo.'],
-    codigo: ['Todos têm código', 'Nenhum produto ativo sem código de barras.']
+    codigo: ['Todos têm código', 'Nenhum produto ativo sem código de barras.'],
+    fora: ['Falta ligar esta loja', 'Quando ela for ligada, os anúncios aparecem aqui sozinhos.'],
+    arrumar: ['Nada para arrumar', 'Todo anúncio desta loja já está perfeito.'],
+    sem: ['Tudo anunciado', 'Todo produto ativo tem anúncio nesta loja.']
   };
 
   function productsHtml() {
     const all = board(Store.state.products, counts);
-    const totals = Object.fromEntries(FILTERS.map((item) => [item.id, all.filter(item.has).length]));
-    const filter = view.filter || FILTERS.find((item) => totals[item.id]).id;
+    const filters = view.store ? STORE_FILTERS : FILTERS;
+    const totals = Object.fromEntries(filters.map((item) => [item.id, all.filter(item.has).length]));
+    const filter = view.filter || (filters.find((item) => totals[item.id]) || filters[0]).id;
     const words = view.query.trim();
     const found = words ? new Set(Dialog.searchProducts(words).map((product) => product.id)) : null;
-    const items = all.filter(FILTERS.find((item) => item.id === filter).has).filter((entry) => !found || found.has(entry.product.id));
-    const [title, text] = (!words && EMPTY[filter]) || ['Nada encontrado', 'Tente outra busca.'];
+    const items = all.filter(filters.find((item) => item.id === filter).has).filter((entry) => !found || found.has(entry.product.id));
+    const outside = view.store && Marks.progress(view.store).fora > 0;
+    const [title, text] = (!words && EMPTY[outside ? 'fora' : filter]) || ['Nada encontrado', 'Tente outra busca.'];
     return `
-      <div class="seg-tabs" role="group" aria-label="Quais produtos mostrar">${FILTERS.map((item) => `
+      <div class="seg-tabs" role="group" aria-label="Quais produtos mostrar">${filters.map((item) => `
         <button type="button" class="seg-tab ${item.id === filter ? 'is-active' : ''}" data-control-filter="${item.id}">${item.label} <span class="seg-count">${totals[item.id]}</span></button>`).join('')}
       </div>
       <div class="card table-card">
@@ -246,7 +288,7 @@
         <div class="head-actions"><button type="button" class="btn btn-ghost" data-control-refresh><svg class="icon"><use href="#i-refresh"/></svg>Atualizar</button></div>
       </div>
       ${problem ? `<p class="form-error" role="alert">${esc(problem)}</p>` : ''}
-      ${counts ? tasksHtml() + productsHtml() : (problem ? '' : '<p class="form-hint">Lendo o banco…</p>')}`;
+      ${counts ? tasksHtml() + storesHtml() + productsHtml() : (problem ? '' : '<p class="form-hint">Lendo o banco…</p>')}`;
     if (html === drawn && body.firstChild) return;
     const focused = document.activeElement && document.activeElement.id === 'controlSearch';
     drawn = html;
@@ -322,6 +364,11 @@
     };
     if (at('filter')) {
       view.filter = at('filter');
+      view.limit = PAGE;
+      render();
+    } else if (at('store')) {
+      view.store = view.store === at('store') ? null : at('store');
+      view.filter = null;
       view.limit = PAGE;
       render();
     } else if (at('toggle')) {

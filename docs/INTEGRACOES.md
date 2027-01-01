@@ -42,6 +42,7 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 | `supabase/migrations/20261231200000_nao_mexer.sql` | O cadeado dos anúncios que vendem bem |
 | `supabase/migrations/20270101120000_controle.sql` | O papel de cada foto, a capa e a lista do que fazer |
 | `supabase/migrations/20270101200000_taxa_certa.sql` | A taxa da venda: a cadastrada até a loja dizer a real |
+| `supabase/migrations/20270101230000_marcas.sql` | Em quais lojas o anúncio de cada produto já está perfeito |
 
 Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`.
 

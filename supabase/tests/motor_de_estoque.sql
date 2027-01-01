@@ -607,3 +607,51 @@ begin
 
   raise notice 'taxa certa: testes passaram';
 end $$;
+
+-- Marcas (20270101230000_marcas.sql): em quais lojas o anúncio já está perfeito.
+do $$
+declare
+  v_user uuid;
+  v_far text;
+  v_at timestamptz;
+begin
+  perform set_config('request.jwt.claims', '{}', true); -- volta a ser o servidor
+  insert into public.products (id, sku, name) values ('tsm_a', 'TSM-A', 'Marca teste');
+  insert into public.listing_marks (product_id, channel, state, marked_at) values ('tsm_a', 'tiktok', 'perfeito', '2020-01-01') returning marked_at into v_at;
+  assert v_at > now() - interval '1 day', 'a data é a do banco, não a do aparelho';
+  insert into public.listing_marks (product_id, channel, state, note) values ('tsm_a', 'tiktok', 'arrumar', 'falta o vídeo')
+    on conflict (product_id, channel) do update set state = excluded.state, note = excluded.note;
+  assert (select (state, note) = ('arrumar', 'falta o vídeo') from public.listing_marks where product_id = 'tsm_a'), 'uma marca por produto e loja';
+  begin
+    insert into public.listing_marks (product_id, channel, state) values ('tsm_a', 'shopee', 'ótimo');
+    assert false, 'marca desconhecida deveria ser recusada';
+  exception when check_violation then null;
+  end;
+
+  select user_id into v_user from public.erp_members limit 1;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  insert into public.listing_marks (product_id, channel, state) values ('tsm_a', 'magalu', 'naopode');
+  update public.listing_marks set state = 'perfeito', note = '' where product_id = 'tsm_a' and channel = 'tiktok';
+  assert (select count(*) from public.listing_marks where product_id = 'tsm_a') = 2, 'membro lê e escreve';
+  delete from public.listing_marks where product_id = 'tsm_a' and channel = 'magalu';
+  reset role;
+  assert (select string_agg(channel || ' ' || state, ',') from public.listing_marks where product_id = 'tsm_a') = 'tiktok perfeito', 'e tira a marca';
+
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  assert (select count(*) from public.listing_marks) = 0, 'quem não é do ERP não vê as marcas';
+  begin
+    insert into public.listing_marks (product_id, channel, state) values ('tsm_a', 'shopee', 'perfeito');
+    v_far := 'passou';
+  exception when others then v_far := 'barrado';
+  end;
+  reset role;
+  assert v_far = 'barrado', 'nem escreve';
+
+  perform set_config('request.jwt.claims', '{}', true);
+  delete from public.products where id = 'tsm_a';
+  assert not exists (select 1 from public.listing_marks where product_id = 'tsm_a'), 'apagou o produto: a marca vai junto';
+
+  raise notice 'marcas: testes passaram';
+end $$;
