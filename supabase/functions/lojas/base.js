@@ -25,3 +25,34 @@ export const cents = (value) => Math.round((Number(value) || 0) * 100 + 1e-7) / 
 export function base64url(bytes) {
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+
+/** Assinatura HMAC-SHA256, do jeito que a Shopee e o Magalu conferem. */
+export async function hmac(secret, text) {
+  const bytes = (value) => new TextEncoder().encode(value);
+  const key = await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signed = new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes(text)));
+  return Array.from(signed, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/** Faz para todos, cinco por vez, e devolve na mesma ordem. */
+export async function byFives(list, work) {
+  const out = [];
+  for (const part of chunk(list, 5)) out.push(...await Promise.all(part.map((one) => work(one))));
+  return out;
+}
+
+/**
+ * Taxa de cada linha quando a loja só diz quanto vai repassar pelo pedido todo (`net`): a diferença
+ * é repartida pelo valor das linhas, e os centavos que sobram ficam na última.
+ */
+export function feesFrom(net, values) {
+  const sold = values.reduce((sum, value) => sum + value, 0);
+  let left = cents(sold - net);
+  return values.map((value, index) => {
+    const part = index === values.length - 1 ? left : cents((sold - net) * (value / (sold || 1)));
+    left = cents(left - part);
+    return part;
+  });
+}

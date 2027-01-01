@@ -22,22 +22,25 @@
       fields: [['client_id', 'ID do aplicativo'], ['client_secret', 'Chave secreta']]
     },
     magalu: {
-      note: 'Precisa do login da empresa (CNPJ) no Magalu.',
+      note: 'Não tem fila de aprovação. Precisa do login da empresa (CNPJ) no Magalu.',
       setup: [
-        'Em developers.magalu.com, crie um aplicativo com a conta da loja.',
-        'Use o endereço de retorno abaixo.',
-        'Cole aqui as duas chaves que o Magalu mostrar.'
+        'O Magalu cria o aplicativo por um programa dele, no computador. Peça para o Claude abrir.',
+        'Quando a tela do Magalu aparecer, entre com a conta da loja e autorize.',
+        'Cole aqui as duas chaves que o programa mostrar e toque em Guardar. Depois é só conectar.'
       ],
+      site: ['Ver a explicação do Magalu', 'https://developers.magalu.com/docs/first-steps/create-an-application/create-application'],
       fields: [['client_id', 'Client ID'], ['client_secret', 'Client Secret']]
     },
     shopee: {
-      note: 'A Shopee só aceita loja com CNPJ e pelo menos 1 venda concluída nos últimos 30 dias. A aprovação leva de 1 a 2 dias.',
+      note: 'A Shopee só aceita loja com CNPJ e pelo menos 1 pedido nos últimos 30 dias. Ela responde em até 3 dias úteis.',
       setup: [
-        'Em open.shopee.com, cadastre-se como "Registered Business Seller".',
-        'Crie um aplicativo do tipo "Seller In House System" com o endereço de retorno abaixo.',
-        'Depois de aprovado, cole aqui as chaves.'
+        'Abra o site abaixo e crie um login de desenvolvedor. Pode ser com outro e-mail e outra senha.',
+        'Em App List, escolha "Shopee Seller", entre com o login da loja, marque "Registered Business Seller", preencha os dados da empresa e envie.',
+        'Depois de aprovado, crie o aplicativo "Seller In-House System" e coloque no ar ("Go Live") com os endereços abaixo.',
+        'Cole aqui o Partner ID e a Partner Key do tipo "Live" e toque em Guardar. Depois é só conectar.'
       ],
-      fields: [['partner_id', 'Partner ID'], ['partner_key', 'Partner Key'], ['push_key', 'Push Key (avisos)']]
+      site: ['Abrir a Shopee Open Platform', 'https://open.shopee.com/'],
+      fields: [['partner_id', 'Partner ID'], ['partner_key', 'Partner Key']]
     },
     amazon: {
       note: 'A Amazon só libera para conta no plano Profissional, e a aprovação costuma passar de 2 semanas.',

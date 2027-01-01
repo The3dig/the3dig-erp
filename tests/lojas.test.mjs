@@ -5,11 +5,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createAvisos, saleMessage } from '../supabase/functions/lojas/avisos.js';
 import { toListings, toOrder } from '../supabase/functions/lojas/mercadolivre.js';
-import { createLojas } from '../supabase/functions/lojas/nucleo.js';
-import { fakeDb, fakeMercadoLivre } from './helpers/loja.mjs';
+import { ERP, fakeDb, fakeMercadoLivre, HOST, startServer } from './helpers/loja.mjs';
 
-const HOST = 'https://teste.supabase.co';
-const ERP = 'https://the3dig.github.io/the3dig-erp/';
 const ENV = { SUPABASE_URL: HOST, ML_CLIENT_ID: '1234', ML_CLIENT_SECRET: 'segredo', ML_REDIRECT_URI: `${HOST}/functions/v1/ml-auth` };
 const MINUTE = 60000;
 const sku = (value) => [{ id: 'SELLER_SKU', value_name: value }];
@@ -17,41 +14,7 @@ const sku = (value) => [{ id: 'SELLER_SKU', value_name: value }];
 function server(rpc = {}, vars = ENV) {
   const clock = { at: Date.parse('2026-12-31T12:00:00Z') };
   const ml = fakeMercadoLivre({ clock: () => clock.at });
-  const orders = [];
-  const db = fakeDb({
-    marketplaces: [{ id: 'mercadolivre', api_connected: false, enabled: false, last_error: null, expired: false, last_poll: null, last_sync: null }]
-  }, {
-    apply_order: ({ p }) => {
-      orders.push(JSON.parse(JSON.stringify(p)));
-      return { result: p.status === 'paid' ? 'created' : 'ignored', sale_id: `mercadolivre_${p.external_id}`, unknown: [], short: [] };
-    },
-    next_listings_to_push: () => [],
-    redeem_ticket: (args) => args.p_token === 'bilhete',
-    ...rpc
-  });
-  const jobs = [];
-  const lojas = createLojas({ env: (name) => vars[name] || '', db, fetch: ml.fetch, now: () => clock.at, sleep: () => new Promise((resolve) => { setTimeout(resolve, 1); }), waitUntil: (job) => jobs.push(job) });
-  const settle = async () => { while (jobs.length) await jobs.shift(); };
-  const ask = (path, init) => lojas.handle(new Request(`${HOST}/functions/v1/lojas${path}`, init));
-  const act = async (action, body, headers = { Authorization: 'Bearer login-da-dona' }) => {
-    const response = await ask('', { method: 'POST', headers, body: JSON.stringify({ action, ...body }) });
-    return { status: response.status, ...(await response.json()) };
-  };
-  const notify = async (body) => {
-    const response = await ask('/aviso/mercadolivre', { method: 'POST', body });
-    const before = orders.length;
-    await settle();
-    return { status: response.status, waited: before === orders.length };
-  };
-  async function connect() {
-    const { url } = await act('connect', { channel: 'mercadolivre', returnUrl: ERP });
-    const state = new URL(url).searchParams.get('state');
-    const response = await ask(`/retorno/mercadolivre?code=codigo-bom&state=${state}`);
-    await settle();
-    orders.length = 0;
-    return response.headers.get('location');
-  }
-  return { ml, db, orders, clock, ask, act, notify, settle, connect, market: () => db.tables.marketplaces[0], token: () => db.tables.marketplace_tokens[0] };
+  return { ml, ...startServer({ channel: 'mercadolivre', shop: ml, clock, vars, rpc }) };
 }
 
 test('falta só a chave secreta: o ERP diz qual falta e aceita guardar só ela', async () => {
@@ -133,6 +96,7 @@ test('pedido do Mercado Livre: tarifa por unidade, frete, prazo e situação', (
   assert.equal(status({ status: 'cancelled' }), 'cancelled');
   assert.deepEqual(toOrder({ ...order, status: 'cancelled' }, { together: 2 }).aliases, [], 'cancelar um não cancela o carrinho todo');
   assert.equal(toOrder(order, { shipment: { ...shipment, logistic: { type: 'fulfillment' } } }).own_stock, false);
+  assert.deepEqual(toOrder(order, { shipment, freight: null }).items.map((item) => item.fees), [null, null], 'sem saber o frete, não inventa taxa menor');
 });
 
 test('ligar a loja: autoriza, traz os anúncios e o histórico não mexe no estoque', async () => {
@@ -231,25 +195,24 @@ test('um pedido ou um anúncio com defeito não segura os outros', async () => {
   });
   ['MLB1', 'MLB2', 'MLB3'].forEach((id) => s.ml.addItem({ id, title: id, available_quantity: 5, attributes: sku(id) }));
   await s.connect();
-  const tick = async () => { await s.act('tick', {}, { 'x-erp-ticket': 'bilhete' }); await s.settle(); };
   s.clock.at += 2 * 60 * MINUTE;
   s.ml.sell({ id: 70, item: 'MLB1' });
   s.ml.sell({ id: 72, item: 'MLB1' });
   s.ml.unreadable.add('MLB2');
   s.ml.items.delete('MLB3');
   const checked = s.market().last_sync;
-  await tick();
+  await s.tick();
   assert.deepEqual(seen, ['72']);
   assert.match(s.market().last_error, /^O pedido 70 não entrou no ERP \(valor inválido\)/);
   assert.notEqual(s.market().last_sync, checked, 'a conferência dos anúncios acontece mesmo assim');
   assert.deepEqual(s.db.tables.marketplace_listings.map((row) => row.item_id), ['MLB1', 'MLB2'], 'o que não deu para ler fica; o que sumiu sai');
 
   s.clock.at += 3 * 24 * 60 * MINUTE; // três dias depois ele não relê tudo desde o começo
-  await tick();
+  await s.tick();
   assert.equal(s.market().last_poll, new Date(s.clock.at - 24 * 60 * MINUTE).toISOString());
   broken = false;
   s.ml.orders.get('70').date_last_updated = new Date(s.clock.at).toISOString();
-  await tick();
+  await s.tick();
   assert.ok(seen.includes('70'), 'consertou: entra na volta seguinte');
   assert.equal(s.market().last_error, null);
 });
@@ -290,8 +253,7 @@ test('a dona cancelou a autorização: mostra o motivo e para de insistir', asyn
   s.ml.revoke();
   s.ml.calls.length = 0;
   for (let i = 0; i < 3; i += 1) {
-    await s.act('tick', {}, { 'x-erp-ticket': 'bilhete' });
-    await s.settle();
+    await s.tick();
     s.clock.at += MINUTE;
   }
   assert.equal(s.ml.calls.length, 1, 'a chave recusada não é tentada de novo');
@@ -331,7 +293,7 @@ test('manda a quantidade: todas as variações vão juntas e a recusa fica no an
   s.ml.addItem({ id: 'MLB2', title: 'Em revisão', available_quantity: 9 });
   await s.connect();
   const row = (id, item, variation, wanted) => ({ id, channel: 'mercadolivre', item_id: item, variation_id: variation, wanted });
-  const push = async () => { await s.act('push', {}, { 'x-erp-ticket': 'bilhete' }); await s.settle(); };
+  const push = () => s.tick('push');
 
   s.ml.refuse = /^PUT \/items\/MLB2/;
   queue = [row('a', 'MLB1', '12', 0), row('b', 'MLB2', null, 1)];

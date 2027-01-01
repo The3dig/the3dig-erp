@@ -1064,16 +1064,19 @@
     return salesOfLastDays(1);
   }
 
-  /** Quanto vendeu e quanto sobrou numa lista de vendas. */
+  /** Quanto vendeu, para onde foi e quanto sobrou numa lista de vendas. */
   function salesTotals(sales) {
     const revenue = utils.round2(sales.reduce((sum, sale) => sum + sale.total, 0));
     const profit = utils.round2(sales.reduce((sum, sale) => sum + (Number(sale.profit) || 0), 0));
+    const sumOf = (field) => utils.round2(sales.flatMap((sale) => sale.items).reduce((sum, item) => sum + (Number(item[field]) || 0), 0));
     return {
       revenue,
+      cost: sumOf('cost'),
+      fees: sumOf('fees'),
       profit,
       marginPct: revenue > 0 ? utils.round2((profit / revenue) * 100) : 0,
       orders: sales.length,
-      items: sales.reduce((sum, sale) => sum + sale.items.reduce((count, item) => count + item.qty, 0), 0)
+      items: sumOf('qty')
     };
   }
 
@@ -1134,7 +1137,7 @@
   /** Cartão da loja no painel. `days` só muda as vendas e o lucro; o resto é sempre de agora. */
   function channelDashboard(channelId, days) {
     if (!state) {
-      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, noProfit: 0, products: 0, units: 0, low: 0, missingCost: 0, toShip: 0, attention: 0, status: marketplaceStatus(channelId) };
+      return { ...salesTotals([]), noProfit: 0, products: 0, units: 0, low: 0, missingCost: 0, toShip: 0, attention: 0, status: marketplaceStatus(channelId) };
     }
 
     const sales = salesOfLastDays(days).filter((sale) => {
