@@ -1383,6 +1383,10 @@
               <em>${metrics.noProfit ? `falta o custo de ${plural(metrics.noProfit, 'venda', 'vendas')}` : `${utils.formatNumber(metrics.marginPct)}% líquido`}</em>
             </div>
           </div>
+          ${metrics.orders ? `<dl class="channel-bill">
+            <div><dt>Produtos (o que você pagou)</dt><dd>− ${utils.formatMoney(metrics.cost)}</dd></div>
+            <div><dt>Loja (comissão e frete)</dt><dd>− ${utils.formatMoney(metrics.fees)}</dd></div>
+          </dl>` : ''}
 
           <div class="channel-dashboard-issue ${hasAttention ? 'is-critical' : ''}">
             <span>${issues.length ? 'O que precisa de atenção' : 'Situação do canal'}</span>
