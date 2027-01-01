@@ -12,7 +12,7 @@
   /* ------------------------------ pendências ------------------------------ */
 
   function pendingItems() {
-    const { Analytics, Sales, Purchases, Listings, App } = window.ERP;
+    const { Analytics, Sales, Purchases, Listings, App, Control } = window.ERP;
     const S = Store.state;
     const today = utils.dateKey(new Date());
     const toShip = Store.salesToShip();
@@ -22,6 +22,7 @@
     const unlinked = S.sales.filter(Sales.isUnlinked);
     const returning = S.sales.filter(Sales.isReturning);
     const listings = Listings.counts();
+    const mine = Control.waiting();
     const stuck = Object.values(S.marketplaces).filter((m) => m.apiConnected && m.enabled && m.lastError);
     const due = (direction) => S.cashEntries.filter((e) => e.direction === direction && e.status === 'previsto' && e.entryDate <= today);
     const total = (list, key) => money(list.reduce((sum, item) => sum + item[key], 0));
@@ -38,6 +39,7 @@
       { key: 'returning', count: returning.length, tone: 'amber', label: ['cancelado depois de enviado', 'cancelados depois de enviados'], sub: 'a peça voltou para você?', action: () => { go('sales'); Sales.showOnly('returning'); } },
       { key: 'listings', count: listings.errado, tone: 'amber', label: ['anúncio com quantidade errada', 'anúncios com quantidade errada'], sub: 'corrija antes que vendam', action: () => { go('listings'); Listings.show({ filter: 'errado' }); } },
       { key: 'refused', count: listings.erro, tone: 'red', label: ['anúncio que a loja não deixou corrigir', 'anúncios que a loja não deixou corrigir'], sub: 'veja o motivo', action: () => { go('listings'); Listings.show({ filter: 'erro' }); } },
+      { key: 'tasks', count: mine.length, tone: 'amber', label: ['coisa esperando você', 'coisas esperando você'], sub: (mine[0] || {}).title, action: () => go('control') },
       { key: 'pay', count: payable.length, tone: 'red', label: ['conta a pagar vencida ou hoje', 'contas a pagar vencidas ou hoje'], sub: total(payable, 'amount'), action: () => go('cash') },
       { key: 'receive', count: receivable.length, tone: 'amber', label: ['valor a receber atrasado', 'valores a receber atrasados'], sub: total(receivable, 'amount'), action: () => go('cash') },
       { key: 'restock', count: restock.length, tone: 'red', label: ['produto para repor já', 'produtos para repor já'], sub: 'acabam antes do fornecedor entregar', action: () => { go('purchases'); Purchases.showTab('restock'); } },
@@ -68,6 +70,7 @@
   let active = 0;
 
   const ACTIONS = [
+    { label: 'Controle: o que fazer e o que está pronto', hint: 'Controle', icon: 'i-check', run: () => go('control') },
     { label: 'Registrar venda por fora', hint: 'Vendas', icon: 'i-bag', run: () => window.ERP.Sales.open() },
     { label: 'Novo produto', hint: 'Produtos', icon: 'i-box', run: () => window.ERP.App.openProduct() },
     { label: 'Subir produtos e fotos em lote', hint: 'Produtos', icon: 'i-upload', run: () => go('bulk') },

@@ -2,6 +2,7 @@
  *
  * Vale o padrão do Drive: 02_Produtos / <código> - <nome> / 01_Originais, 02_Novas / Selecionadas, 03_Videos,
  * 04_Referencias (fotos do fornecedor e de concorrentes: servem de consulta e nunca sobem).
+ * O que vem de 02_Novas vale para o anúncio; se o produto já tem foto pronta, fica para conferir.
  * Também aceita foto solta com o código no começo do nome. O que já subiu não sobe de novo,
  * então dá para soltar a mesma pasta quantas vezes quiser. */
 (function () {
@@ -86,8 +87,8 @@
       const name = parts.pop() || '';
       if (JUNK.test(entry.path) || parts.some((folder) => /^n[aã]o usar/i.test(folder))) return;
       if (SHEET.test(name)) { sheets.push({ ...entry, name }); return; }
-      if (VIDEO.test(name)) { videos += 1; return; }
-      if (!IMAGE.test(name)) { ignored += 1; return; }
+      const video = VIDEO.test(name);
+      if (!video && !IMAGE.test(name)) { ignored += 1; return; }
       if (isReference(name) || parts.some(isReference)) { references += 1; return; }
 
       let kind = 'soltas';
@@ -104,11 +105,13 @@
         else if (!title && !isShelf(parts[i])) title = cleanName(parts[i]);
       }
       if (!sku) sku = codeIn(name, known);
+      // Vídeo sozinho não cria produto: só sobe quando o código já existe e o tamanho cabe.
+      if (video && !(known.has(sku) && entry.size <= window.ERP.Photos.VIDEO_MAX)) { videos += 1; return; }
       const key = sku || (title ? `pasta:${norm(title)}` : 'soltas');
-      if (!groups.has(key)) groups.set(key, { key, sku, name: title, photos: [] });
+      if (!groups.has(key)) groups.set(key, { key, sku, name: title, photos: [], clips: [] });
       const group = groups.get(key);
       if (!group.name && title) group.name = title;
-      group.photos.push({ path: entry.path, name, size: entry.size, kind, open: entry.open });
+      (video ? group.clips : group.photos).push({ path: entry.path, name, size: entry.size, kind: video ? 'videos' : kind, open: entry.open });
     });
     return { groups: Array.from(groups.values()), sheets, videos, ignored, references };
   }
@@ -295,9 +298,15 @@
     render();
   }
 
+  /** Papel de cada arquivo no produto. Quem já tem foto pronta não ganha outra sem alguém olhar. */
+  const roleFor = (file, done) => ({
+    videos: 'videos', originais: 'originais', soltas: 'anuncios'
+  }[file.kind] || (done ? 'anuncios' : 'selecionadas'));
+
   function refreshGroup(group) {
     const media = plan.media.get(String(group.target.sku || '').toUpperCase()) || [];
-    const chosen = choosePhotos(group);
+    const chosen = choosePhotos(group).concat(group.clips);
+    group.done = media.some((item) => window.ERP.Photos.roleOf(item) === 'ready');
     group.upload = group.target.type === 'skip' ? [] : chosen.filter((photo) => isNew(photo, media));
     group.already = group.target.type === 'skip' ? 0 : chosen.length - group.upload.length;
   }
@@ -333,7 +342,7 @@
           const ready = [];
           for (const photo of group.upload) {
             try {
-              ready.push(await Photos.upload(group.target.sku, await photo.open(), photo.name, { drivePath: photo.path }));
+              ready.push(await Photos.upload(group.target.sku, await photo.open(), photo.name, { kind: roleFor(photo, group.done), drivePath: photo.path }));
             } catch (error) {
               progress.failed.push(`${photo.path}: ${error.message}`);
             }
@@ -350,7 +359,7 @@
         }
       };
       await Promise.all(Array.from({ length: AT_ONCE }, worker));
-      Toast.success('Lote no ar', `${plural(progress.done - progress.failed.length, 'foto', 'fotos')} e ${plural(progress.created, 'produto novo', 'produtos novos')}.`, 9000);
+      Toast.success('Lote no ar', `${plural(progress.done - progress.failed.length, 'arquivo', 'arquivos')} e ${plural(progress.created, 'produto novo', 'produtos novos')}.`, 9000);
     } catch (error) {
       progress.failed.push(error.message);
       Toast.danger('A carga parou no meio', `${error.message} Solte a mesma pasta de novo: ela continua de onde parou.`, 15000);
@@ -368,7 +377,7 @@
     const { Photos, Dialog, Toast, App } = window.ERP;
     const answer = await Dialog.confirm({
       title: 'Trocar as fotos pesadas por cópias leves?',
-      message: `${plural(space.heavy, 'foto antiga ocupa', 'fotos antigas ocupam')} ${megabytes(space.heavy_bytes)}. O ERP faz uma cópia leve de cada uma e apaga a pesada do banco.\nAs originais que estão no seu Drive não são tocadas.`,
+      message: `${plural(space.heavy, 'foto grande ocupa', 'fotos grandes ocupam')} ${megabytes(space.heavy_bytes)}. O ERP faz uma cópia leve de cada uma e apaga a pesada do banco.\nA foto que você tirou de um produto que ainda não tem foto pronta fica como está. As que estão no seu Drive não são tocadas.`,
       confirmLabel: 'Trocar'
     });
     if (!answer) return;
@@ -383,7 +392,7 @@
       }
     }
     const kept = progress.total - progress.done;
-    if (kept && !progress.failed.length) progress.failed.push(`${plural(kept, 'foto não abriu e ficou', 'fotos não abriram e ficaram')} como estava${kept > 1 ? 'm' : ''}.`);
+    if (kept && !progress.failed.length) progress.failed.push(`${plural(kept, 'foto ficou como estava', 'fotos ficaram como estavam')}: ainda vão ser usadas para fazer as do anúncio, ou não abriram.`);
     phase = 'done';
     space = null;
     render();
@@ -415,7 +424,7 @@
         <div class="space-line"><strong>Espaço das fotos</strong><span>${megabytes(space.bytes)} de ${megabytes(space.limit)}, grátis</span></div>
         <div class="space-bar"><span style="width:${used.toFixed(1)}%"></span></div>
         <p class="form-hint">Cabem mais uns ${utils.formatNumber(room)} produtos com 6 fotos leves cada.</p>
-        ${space.heavy ? `<button type="button" class="btn btn-soft btn-sm" data-bulk-lighten>Deixar leves ${plural(space.heavy, 'foto antiga', 'fotos antigas')} (${megabytes(space.heavy_bytes)})</button>` : ''}
+        ${space.heavy ? `<button type="button" class="btn btn-soft btn-sm" data-bulk-lighten>Deixar leves ${plural(space.heavy, 'foto grande', 'fotos grandes')} (${megabytes(space.heavy_bytes)})</button>` : ''}
       </section>`;
   }
 
@@ -428,14 +437,14 @@
         ${phase === 'reading' ? '' : `
         <div class="drop-actions">
           <label class="btn btn-primary"><svg class="icon"><use href="#i-box"/></svg>Escolher pasta<input type="file" webkitdirectory multiple hidden data-bulk-files></label>
-          <label class="btn btn-ghost"><svg class="icon"><use href="#i-file"/></svg>Escolher arquivos<input type="file" multiple hidden accept=".zip,.xlsx,.csv,.tsv,image/*" data-bulk-files></label>
+          <label class="btn btn-ghost"><svg class="icon"><use href="#i-file"/></svg>Escolher arquivos<input type="file" multiple hidden accept=".zip,.xlsx,.csv,.tsv,image/*,video/*" data-bulk-files></label>
         </div>`}
       </div>
       ${spaceHtml()}
       <section class="card bulk-help">
         <h2>Como deixar pronto para mil produtos</h2>
         <ol class="guide-steps">
-          <li>No Drive, cada produto tem uma pasta com o código na frente: <code>FUT-APT-001 - Apito de Metal</code>. Dentro dela, <code>01_Originais</code> são as suas fotos e <code>02_Novas</code> as do anúncio.</li>
+          <li>No Drive, cada produto tem uma pasta com o código na frente: <code>FUT-APT-001 - Apito de Metal</code>. Dentro dela, <code>01_Originais</code> são as suas fotos, <code>02_Novas</code> as do anúncio e <code>03_Videos</code> os vídeos.</li>
           <li>Foto do fornecedor ou de concorrente vai em <code>04_Referencias</code>: serve de consulta e nunca sobe.</li>
           <li>Produto novo sem código? Pode deixar só o nome na pasta: o ERP cria o próximo código livre.</li>
           <li>Preencha a planilha com nome, custo e estoque, coloque junto da pasta e solte tudo aqui de uma vez.</li>
@@ -465,6 +474,13 @@
     return row && row.name && row.name !== product.name ? `o nome vai virar "${row.name}"` : '';
   }
 
+  const photosIn = (files) => files.filter((file) => file.kind !== 'videos').length;
+  const countText = (files) => {
+    const photos = photosIn(files);
+    const videos = files.length - photos;
+    return [photos ? plural(photos, 'foto nova', 'fotos novas') : '', videos ? plural(videos, 'vídeo novo', 'vídeos novos') : ''].filter(Boolean).join(' · ');
+  };
+
   function groupHtml(group) {
     const index = plan.groups.indexOf(group);
     const label = { product: group.guess ? 'Parece este' : 'No catálogo', sheet: 'Da planilha', new: 'Produto novo', skip: 'Não vai subir' }[group.target.type];
@@ -474,9 +490,9 @@
         <span class="status-pill tone-${tone}">${label}</span>
         <div class="listing-info">
           ${targetHtml(group, index)}
-          <span>${esc([group.target.type === 'new' ? '' : group.target.sku, group.guess || group.target.type === 'skip' ? `pasta "${group.name || 'fotos soltas'}"` : '', renameText(group.target.sku)].filter(Boolean).join(' · '))}</span>
+          <span>${esc([group.target.type === 'new' ? '' : group.target.sku, group.guess || group.target.type === 'skip' ? `pasta "${group.name || 'fotos soltas'}"` : '', renameText(group.target.sku), group.done && photosIn(group.upload) ? 'já tem foto pronta: as novas ficam para conferir' : ''].filter(Boolean).join(' · '))}</span>
         </div>
-        <span class="bulk-count">${group.upload.length ? plural(group.upload.length, 'foto nova', 'fotos novas') : (group.already ? 'já subiu' : plural(group.photos.length, 'foto', 'fotos'))}</span>
+        <span class="bulk-count">${group.upload.length ? countText(group.upload) : (group.already ? 'já subiu' : plural(group.photos.length, 'foto', 'fotos'))}</span>
         <div class="listing-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-bulk-pick="${index}">${group.target.type === 'skip' ? 'Escolher produto' : 'Trocar'}</button>
           ${group.target.type !== 'new' && group.target.type !== 'sheet' && (group.guess || group.target.type === 'skip') ? `<button type="button" class="btn btn-ghost btn-sm" data-bulk-create="${index}">É novo</button>` : ''}
@@ -497,13 +513,13 @@
   }
 
   function readyHtml() {
-    const photos = plan.groups.reduce((sum, group) => sum + group.upload.length, 0);
+    const files = plan.groups.flatMap((group) => group.upload);
     const fresh = newProducts().length + plan.rows.filter((row) => !Store().findBySku(row.sku)).length;
     const facts = [
-      plural(photos, 'foto nova', 'fotos novas'),
+      countText(files) || 'nenhuma foto nova',
       plural(fresh, 'produto novo', 'produtos novos'),
       plan.rows.length ? plural(plan.rows.length, 'linha da planilha', 'linhas da planilha') : '',
-      plan.videos ? `${plural(plan.videos, 'vídeo fica', 'vídeos ficam')} só no Drive` : '',
+      plan.videos ? `${plural(plan.videos, 'vídeo fica', 'vídeos ficam')} só no Drive (sem código conhecido, ou maior que 20 MB)` : '',
       plan.references ? `${plural(plan.references, 'foto de referência não sobe', 'fotos de referência não sobem')}` : ''
     ].filter(Boolean);
     // Primeiro o que precisa de decisão.
@@ -518,7 +534,7 @@
           <div><h2>Confira antes de subir</h2><p class="page-sub">${facts.join(' · ')}</p></div>
           <div class="head-actions">
             <button type="button" class="btn btn-ghost" data-bulk-cancel>Cancelar</button>
-            <button type="button" class="btn btn-primary" data-bulk-run ${photos || fresh || plan.rows.length ? '' : 'disabled'}><svg class="icon"><use href="#i-upload"/></svg>Subir tudo</button>
+            <button type="button" class="btn btn-primary" data-bulk-run ${files.length || fresh || plan.rows.length ? '' : 'disabled'}><svg class="icon"><use href="#i-upload"/></svg>Subir tudo</button>
           </div>
         </div>
         ${plan.warnings.length ? `<details class="bulk-warn"><summary>${plural(plan.warnings.length, 'aviso da planilha', 'avisos da planilha')}</summary><ul>${plan.warnings.slice(0, 50).map((text) => `<li>${esc(text)}</li>`).join('')}</ul></details>` : ''}
@@ -531,7 +547,7 @@
     const { done, total, started } = progress;
     const left = done > 4 && done < total ? (Date.now() - started) / done * (total - done) / 60000 : null;
     const time = left === null ? '' : (left < 1 ? ' · falta menos de 1 minuto' : ` · faltam uns ${Math.ceil(left)} min`);
-    return `${utils.formatNumber(done)} de ${utils.formatNumber(total)} fotos${time}`;
+    return `${utils.formatNumber(done)} de ${utils.formatNumber(total)}${time}`;
   }
 
   function paintProgress() {

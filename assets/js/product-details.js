@@ -1,4 +1,4 @@
-/* The3dig ERP — janela do produto: situação, kit, fotos e ficha técnica. */
+/* The3dig ERP — janela do produto: situação, kit, fotos, vídeo e ficha técnica. */
 (function () {
   'use strict';
 
@@ -61,18 +61,55 @@
 
   /* ------------------------------- fotos ------------------------------- */
 
+  const photoButton = (action, address, icon, label, tone) => (
+    `<button type="button" class="icon-btn ${tone || ''}" data-photo-${action}="${address}" title="${label}" aria-label="${label}"><svg class="icon"><use href="#${icon}"/></svg></button>`
+  );
+
+  /** Foto que vale sai do anúncio sem ser apagada. Apagar de vez, só a que já está guardada ou a que a pessoa tirou. */
   function photoTile(item) {
+    const role = Photos.roleOf(item);
     const cover = item.url === loaded.photoUrl;
     const address = esc(item.url);
+    const actions = {
+      ready: [cover ? '' : photoButton('cover', address, 'i-star', 'Usar como capa'), photoButton('keep', address, 'i-x', 'Não usar no anúncio')],
+      waiting: [photoButton('use', address, 'i-check', 'Vale para o anúncio'), photoButton('keep', address, 'i-x', 'Não usar no anúncio')],
+      originals: [photoButton('remove', address, 'i-trash', 'Apagar', 'danger')],
+      kept: [photoButton('use', address, 'i-check', 'Voltar a usar no anúncio'), photoButton('remove', address, 'i-trash', 'Apagar', 'danger')]
+    }[role];
     return `
       <figure class="photo-tile ${cover ? 'is-cover' : ''}">
         <a href="${address}" target="_blank" rel="noopener" title="Ver grande"><img src="${esc(Photos.small(item.url))}" alt="" loading="lazy" crossorigin="anonymous"></a>
         ${cover ? '<span class="photo-flag">Capa</span>' : ''}
-        <figcaption>
-          ${cover ? '' : `<button type="button" class="icon-btn" data-photo-cover="${address}" title="Usar como capa" aria-label="Usar como capa"><svg class="icon"><use href="#i-star"/></svg></button>`}
-          <button type="button" class="icon-btn danger" data-photo-remove="${address}" title="Tirar a foto" aria-label="Tirar a foto"><svg class="icon"><use href="#i-trash"/></svg></button>
-        </figcaption>
+        <figcaption>${actions.join('')}</figcaption>
       </figure>`;
+  }
+
+  function videoRow(item) {
+    const address = esc(item.url);
+    const name = item.filename || 'Vídeo';
+    return `
+      <li>
+        <a href="${address}" target="_blank" rel="noopener">${esc(name)}</a>
+        <a class="btn btn-soft btn-sm" href="${address}?download=${esc(encodeURIComponent(name))}"><svg class="icon"><use href="#i-download"/></svg>Baixar</a>
+        ${item.kind === 'guardadas'
+          ? photoButton('use', address, 'i-check', 'Voltar a usar') + photoButton('remove', address, 'i-trash', 'Apagar', 'danger')
+          : photoButton('keep', address, 'i-x', 'Não usar este vídeo')}
+      </li>`;
+  }
+
+  const sendButton = (kind, label, accept, tone) => `
+    <label class="btn ${tone} btn-sm">
+      <svg class="icon"><use href="#i-plus"/></svg><span data-photo-label="${kind}">${label}</span>
+      <input type="file" accept="${accept}" multiple hidden data-photo-files="${kind}">
+    </label>`;
+
+  function photoStatus(has) {
+    if (has.ready.length) {
+      return ['is-ok', 'i-check', `Fotos prontas: ${has.ready.length === 1 ? '1 vale' : `${has.ready.length} valem`} para todas as lojas. Não precisa refazer.`];
+    }
+    if (has.waiting.length) return ['is-wait', 'i-clock', 'Falta conferir: marque as que valem para o anúncio.'];
+    if (has.originals.length) return ['is-wait', 'i-clock', 'As suas fotos já chegaram. Falta fazer as do anúncio.'];
+    return ['is-no', 'i-image', 'Nenhuma foto ainda. Mande as que você tirou: frente, verso com o código de barras e o produto fora da embalagem.'];
   }
 
   function renderPhotos() {
@@ -89,21 +126,28 @@
       box.innerHTML = `<p class="form-error">${esc(loaded.error)}</p>`;
       return;
     }
-    const listing = loaded.media.filter((item) => Photos.isImage(item) && item.kind !== 'originais');
-    const originals = loaded.media.filter((item) => Photos.isImage(item) && item.kind === 'originais');
-    const videos = loaded.media.filter(Photos.isVideo);
+    const has = { ready: [], waiting: [], originals: [], kept: [], video: [] };
+    loaded.media.forEach((item) => {
+      if (Photos.isVideo(item) || Photos.isImage(item)) has[Photos.roleOf(item)].push(item);
+    });
+    const keptPhotos = has.kept.filter((item) => !Photos.isVideo(item));
+    const keptVideos = has.kept.filter(Photos.isVideo);
+    const [tone, icon, text] = photoStatus(has);
+    const grid = (title, items) => (items.length ? `<p class="modal-section-label">${title}</p><div class="photo-grid">${items.map(photoTile).join('')}</div>` : '');
+    const fresh = !has.ready.length && !has.waiting.length && !has.originals.length;
     box.innerHTML = `
-      <div class="photo-head">
-        <p class="form-hint">${listing.length ? 'A capa é a foto que aparece primeiro nas lojas.' : 'Nenhuma foto de anúncio ainda.'}</p>
-        <label class="btn btn-primary btn-sm">
-          <svg class="icon"><use href="#i-plus"/></svg><span data-photo-label>Colocar fotos</span>
-          <input type="file" accept="image/*" multiple hidden data-photo-files>
-        </label>
+      <p class="photo-status ${tone}"><svg class="icon"><use href="#${icon}"/></svg><span>${esc(text)}</span></p>
+      <div class="photo-send">
+        ${sendButton('originais', 'Mandar fotos que eu tirei', 'image/*', fresh ? 'btn-primary' : 'btn-soft')}
+        ${sendButton('selecionadas', 'Colocar foto ou vídeo pronto', 'image/*,video/*', 'btn-ghost')}
       </div>
-      <div class="photo-grid">${listing.map(photoTile).join('')}</div>
-      ${originals.length ? `<p class="modal-section-label">Fotos originais</p><div class="photo-grid">${originals.map(photoTile).join('')}</div>` : ''}
-      ${videos.length ? `<p class="modal-section-label">Vídeos</p><ul class="video-list">${videos.map((item) => (
-        `<li><a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.filename || 'Vídeo')}</a></li>`)).join('')}</ul>` : ''}`;
+      ${has.ready.length ? `<div class="photo-grid">${has.ready.map(photoTile).join('')}</div>` : ''}
+      ${grid('Para conferir', has.waiting)}
+      ${has.video.length ? `<p class="modal-section-label">Vídeo</p><ul class="video-list">${has.video.map(videoRow).join('')}</ul>` : ''}
+      ${grid('Fotos que você tirou', has.originals)}
+      ${has.kept.length ? `<details class="photo-kept"><summary>Guardadas, não usar (${has.kept.length})</summary>
+        ${keptPhotos.length ? `<div class="photo-grid">${keptPhotos.map(photoTile).join('')}</div>` : ''}
+        ${keptVideos.length ? `<ul class="video-list">${keptVideos.map(videoRow).join('')}</ul>` : ''}</details>` : ''}`;
   }
 
   async function reload() {
@@ -120,17 +164,17 @@
     renderSheet();
   }
 
-  async function addPhotos(files) {
-    const list = Array.from(files).filter((file) => /^image\//.test(file.type) || /\.(jpe?g|png|webp|heic)$/i.test(file.name));
+  async function addPhotos(files, kind) {
+    const list = Array.from(files).filter((file) => /^(image|video)\//.test(file.type) || /\.(jpe?g|png|webp|heic|mp4|m4v|mov|webm)$/i.test(file.name));
     if (!list.length) return;
     const target = product;
-    const label = $('photoBox').querySelector('[data-photo-label]');
+    const label = $('photoBox').querySelector(`[data-photo-label="${kind}"]`);
     try {
-      const result = await Photos.add(target, list, (done, total) => {
-        if (label.isConnected) label.textContent = `Subindo ${done} de ${total}…`;
+      const result = await Photos.add(target, list, kind, (done, total) => {
+        if (label && label.isConnected) label.textContent = `Subindo ${done} de ${total}…`;
       });
       if (result.failed.length) Toast.warning('Nem todas subiram', result.failed.slice(0, 3).join(' · '), 10000);
-      else Toast.success('Fotos no ar', `${result.added} em ${target.name}.`);
+      else Toast.success(kind === 'originais' ? 'Fotos recebidas' : 'No ar', `${result.added} em ${target.name}.`);
       window.ERP.App.renderAll();
     } catch (error) {
       Toast.danger('As fotos não subiram', error.message, 9000);
@@ -151,9 +195,9 @@
 
   async function removePhoto(item) {
     const answer = await Dialog.confirm({
-      title: 'Tirar esta foto?',
-      message: 'Ela sai do ERP. Se a original está no Drive, continua lá.',
-      confirmLabel: 'Tirar',
+      title: Photos.isVideo(item) ? 'Apagar este vídeo?' : 'Apagar esta foto?',
+      message: 'Sai do ERP e não dá para desfazer. A cópia que você tiver no Drive ou no celular continua lá.',
+      confirmLabel: 'Apagar',
       tone: 'danger'
     });
     if (answer) await changePhoto((target) => Photos.remove(target, item));
@@ -298,6 +342,12 @@
       } else if (at('[data-photo-cover]')) {
         const item = find(at('[data-photo-cover]').dataset.photoCover);
         changePhoto((target) => Photos.setCover(target, item));
+      } else if (at('[data-photo-use]')) {
+        const item = find(at('[data-photo-use]').dataset.photoUse);
+        changePhoto((target) => Photos.setKind(target, item, Photos.isVideo(item) ? 'videos' : 'selecionadas'));
+      } else if (at('[data-photo-keep]')) {
+        const item = find(at('[data-photo-keep]').dataset.photoKeep);
+        changePhoto((target) => Photos.setKind(target, item, 'guardadas'));
       } else if (at('[data-photo-remove]')) removePhoto(find(at('[data-photo-remove]').dataset.photoRemove));
     });
     form.addEventListener('change', (event) => {
@@ -308,14 +358,14 @@
         renderKit();
       } else if (input.dataset.kitQty !== undefined) {
         kit[Number(input.dataset.kitQty)].qty = Math.max(1, Math.floor(Number(input.value)) || 1);
-      } else if (input.dataset.photoFiles !== undefined) addPhotos(input.files);
+      } else if (input.dataset.photoFiles !== undefined) addPhotos(input.files, input.dataset.photoFiles);
     });
     // Soltar fotos em cima da aba também vale.
     const drop = $('photoBox');
     drop.addEventListener('dragover', (event) => event.preventDefault());
     drop.addEventListener('drop', (event) => {
       event.preventDefault();
-      if (product && loaded) addPhotos(event.dataTransfer.files);
+      if (product && loaded) addPhotos(event.dataTransfer.files, 'originais');
     });
   }
 
