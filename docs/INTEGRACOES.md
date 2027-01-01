@@ -6,6 +6,8 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 
 - **Vendeu**: a loja avisa, o ERP lê o pedido, registra a venda (com tarifa, frete e lucro),
   baixa o estoque **uma vez só** e corrige a quantidade em todos os anúncios, de todas as lojas.
+- **A loja ainda não disse quanto cobrou**: o lucro usa a taxa cadastrada em Lojas → Configurar. Quando o
+  valor final chega, o ERP acerta a taxa, o lucro e o que há para receber daquela venda.
 - **Cancelou antes de enviar**: a peça volta ao estoque na hora.
 - **Cancelou depois de enviar**: o ERP pergunta "a peça voltou?" antes de pôr de volta.
 - **Comprou e ainda não pagou** (Pix, boleto): a peça fica **reservada**. As outras lojas já mostram
@@ -33,11 +35,13 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 | Arquivo | O que faz |
 |---|---|
 | `supabase/functions/lojas/nucleo.js` | Portas, login, acesso às lojas, filas e rotinas. Igual para todas |
-| `supabase/functions/lojas/mercadolivre.js` | Só traduz o jeito do Mercado Livre |
+| `supabase/functions/lojas/mercadolivre.js`, `shopee.js`, `magalu.js` | Cada um só traduz o jeito da sua loja |
+| `supabase/functions/lojas/base.js` | O que as lojas usam em comum (assinatura, divisão da taxa, recusas) |
 | `supabase/functions/lojas/avisos.js` | Aviso de venda no celular, sem serviço pago |
 | `supabase/migrations/20261231000000_motor_de_estoque.sql` | O motor: quem baixa, devolve e calcula é o banco |
 | `supabase/migrations/20261231200000_nao_mexer.sql` | O cadeado dos anúncios que vendem bem |
 | `supabase/migrations/20270101120000_controle.sql` | O papel de cada foto, a capa e a lista do que fazer |
+| `supabase/migrations/20270101200000_taxa_certa.sql` | A taxa da venda: a cadastrada até a loja dizer a real |
 
 Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`.
 
@@ -72,12 +76,11 @@ O relógio de 1 minuto usa as extensões `pg_cron` e `pg_net`, que a migração 
 
 ## Cada loja
 
-### Mercado Livre — falta a chave secreta e autorizar
+### Mercado Livre — ligado em 01/01/2027
 
-No servidor já estão `ML_CLIENT_ID` e `ML_REDIRECT_URI`. A **Chave secreta** do aplicativo é colada no
-próprio ERP (**Lojas → Mercado Livre → Como ligar**): a tela pede só a chave que falta e ela vai direto
-para o cofre do servidor. Depois é **Conectar** e autorizar com a conta da loja. A autorização vale
-6 meses parada; usando, ela se renova sozinha.
+No servidor estão `ML_CLIENT_ID` e `ML_REDIRECT_URI`. A **Chave secreta** do aplicativo foi colada no
+próprio ERP e fica no cofre do servidor; para trocar, **Lojas → Mercado Livre → Trocar a chave**. A
+autorização vale 6 meses parada; usando, ela se renova sozinha.
 
 No aplicativo (developers.mercadolivre.com.br → Minhas aplicações):
 
@@ -86,15 +89,47 @@ No aplicativo (developers.mercadolivre.com.br → Minhas aplicações):
   *orders_v2*, *items* e *shipments*
 - Permissões: leitura, escrita e acesso offline
 
-### Shopee — depende de aprovação
+### Shopee — código pronto, falta a aprovação da Shopee
 
-Exige CNPJ e pelo menos 1 venda concluída nos últimos 30 dias. Em open.shopee.com, cadastro
-"Registered Business Seller" e aplicativo "Seller In House System"; a aprovação leva de 1 a 2 dias.
-A chave do aplicativo vence em 180 dias e a autorização em 365.
+Exige CNPJ e pelo menos 1 pedido nos últimos 30 dias. A Shopee responde em até 3 dias úteis.
 
-### Magalu — depende do login da empresa
+1. Em open.shopee.com, criar o login de desenvolvedor (o e-mail não muda depois; não precisa ser o da loja).
+2. Console → App Management → App List → **Shopee Seller**: entrar com o login da loja, tipo
+   **Registered Business Seller**, dados da empresa, enviar. *Key Account Manager* fica vazio.
+3. Aprovado, criar o aplicativo na categoria **Seller In-House System** (não dá para trocar depois).
+4. **Go Live**: no domínio de retorno (*Live Redirect URL Domain*), `rwjheemokriawyxzkinj.supabase.co`.
+   Não ligar a lista de IPs (*IP whitelist*): o Supabase não tem IP fixo, e ela só serve para receber
+   endereço e telefone de comprador, que o ERP não usa.
+5. Colar no ERP o **Partner ID** e a **Partner Key** do tipo *Live* e tocar em Conectar, com o login da
+   loja (não o da conta principal que junta lojas).
+6. Console → **Push Mechanism**: endereço de avisos
+   `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/lojas/aviso/shopee`, ligar *order_status_push*.
 
-Aplicativo criado com a conta PJ da loja. O pedido traz os valores já com o desconto do Magalu.
+O que é diferente lá: a taxa real vem da conta do repasse (`get_escrow_detail`), que pode mudar até o pedido
+terminar; anúncio em promoção não aceita preço novo; a chave do aplicativo vence em 180 dias e a
+autorização em até 365 (o dia aparece na tela da loja).
+
+### Magalu — código pronto, falta criar o aplicativo
+
+Não tem fila de aprovação. O aplicativo só se cria com o programa oficial `idm`
+(github.com/luizalabs/id-magalu-cli), entrando com a conta PJ da loja:
+
+```bash
+./idm login
+./idm client create --name "The3dig ERP" --description "Estoque e pedidos da loja The3dig" \
+  --terms-of-use "https://the3dig.github.io/the3dig-erp/termos.html" \
+  --privacy-term "https://the3dig.github.io/the3dig-erp/privacidade.html" \
+  --redirect-uris "https://rwjheemokriawyxzkinj.supabase.co/functions/v1/lojas/retorno/magalu" \
+  --audience "https://api.magalu.com https://services.magalu.com" \
+  --scopes "<os de SCOPES, em magalu.js>" --scopes-default "<os mesmos>" \
+  --access-token-exp 7200 --always-require-login false
+```
+
+A senha do aplicativo (*Client Secret*) aparece uma vez só. Os avisos o próprio ERP pede ao conectar.
+
+O que é diferente lá: cada variação é um SKU separado (o código do anúncio é o próprio SKU); um pedido pode
+sair em vários pacotes, e o número do pacote é o do pedido com "-1" no fim; a taxa real vem do relatório
+financeiro do pedido.
 
 ### Amazon — só no plano Profissional
 
