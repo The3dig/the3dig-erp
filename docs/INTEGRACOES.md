@@ -23,6 +23,9 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 - Pedidos **pagos antes de ligar a loja** entram como histórico e **não** mexem no estoque.
 - **Reserva** e **teto** por loja (em Lojas → Configurar): guardar 1 peça, ou mostrar no máximo 8.
 - Anúncio no estoque da própria loja (Full) ou em revisão não é alterado.
+- **Não mexer** (o cadeado em Anúncios): o produto que vende bem fica como está naquela loja. As vendas
+  continuam baixando o estoque, mas a loja não recebe quantidade nem preço. O ERP só avisa se ele acabar
+  aqui e continuar à venda lá.
 - O preço só muda quando alguém toca em **Mandar os preços do ERP**.
 
 ## Como o código está dividido
@@ -33,6 +36,7 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 | `supabase/functions/lojas/mercadolivre.js` | Só traduz o jeito do Mercado Livre |
 | `supabase/functions/lojas/avisos.js` | Aviso de venda no celular, sem serviço pago |
 | `supabase/migrations/20261231000000_motor_de_estoque.sql` | O motor: quem baixa, devolve e calcula é o banco |
+| `supabase/migrations/20261231200000_nao_mexer.sql` | O cadeado dos anúncios que vendem bem |
 
 Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`.
 
