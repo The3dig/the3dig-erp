@@ -81,11 +81,11 @@ test('cartão da loja: vendas e lucro de hoje, 7, 15 e 30 dias', () => {
     sale(daysAgo(2, 12), 'shopee', 70),           // outra loja
     sale(daysAgo(1, 12), 'mercadolivre', 888, { status: 'cancelled' })
   ]);
-  const card = (days) => { const c = Store.channelDashboard('mercadolivre', days); return [c.orders, c.revenue, c.profit]; };
-  assert.deepEqual(card(1), [1, 20, 10]);
-  assert.deepEqual(card(7), [2, 50, 30]);
-  assert.deepEqual(card(15), [3, 90, 60]);
-  assert.deepEqual(card(30), [4, 140, 100]);
+  const card = (days) => { const c = Store.channelDashboard('mercadolivre', days); return [c.orders, c.revenue, c.cost, c.fees, c.profit]; };
+  assert.deepEqual(card(1), [1, 20, 5, 5, 10]);
+  assert.deepEqual(card(7), [2, 50, 10, 10, 30]);
+  assert.deepEqual(card(15), [3, 90, 15, 15, 60]);
+  assert.deepEqual(card(30), [4, 140, 20, 20, 100]);
   assert.deepEqual(card(undefined), card(1), 'sem escolher nada, é o dia de hoje');
   assert.equal(Store.channelDashboard('shopee', 7).revenue, 70);
   assert.equal(Store.channelDashboard('mercadolivre', 30).noProfit, 0);
