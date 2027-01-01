@@ -60,6 +60,45 @@ test('vendas canceladas não entram no faturamento do dia', () => {
   assert.equal(Store.todayTotals().orders, 1);
 });
 
+test('cartão da loja: vendas e lucro de hoje, 7, 15 e 30 dias', () => {
+  const Store = freshStore();
+  const daysAgo = (days, hour) => {
+    const date = new Date();
+    date.setDate(date.getDate() - days);
+    date.setHours(hour, 0, 0, 0);
+    return date.toISOString();
+  };
+  let n = 0;
+  const sale = (at, channelId, unitPrice, extra = {}) => ({
+    id: `v${n += 1}`, at, channel: channelId, channelId, items: [{ name: 'A', qty: 1, unitPrice, fees: 5, cost: 5, profit: unitPrice - 10 }], ...extra
+  });
+  Store.replaceSales([
+    sale(daysAgo(0, 0), 'mercadolivre', 20),
+    sale(daysAgo(6, 0), 'mercadolivre', 30),      // primeiro minuto do 7º dia: entra
+    sale(daysAgo(7, 23), 'mercadolivre', 40),     // um dia antes: só em 15
+    sale(daysAgo(29, 0), 'mercadolivre', 50),
+    sale(daysAgo(30, 23), 'mercadolivre', 999),   // fora dos 30
+    sale(daysAgo(2, 12), 'shopee', 70),           // outra loja
+    sale(daysAgo(1, 12), 'mercadolivre', 888, { status: 'cancelled' })
+  ]);
+  const card = (days) => { const c = Store.channelDashboard('mercadolivre', days); return [c.orders, c.revenue, c.profit]; };
+  assert.deepEqual(card(1), [1, 20, 10]);
+  assert.deepEqual(card(7), [2, 50, 30]);
+  assert.deepEqual(card(15), [3, 90, 60]);
+  assert.deepEqual(card(30), [4, 140, 100]);
+  assert.deepEqual(card(undefined), card(1), 'sem escolher nada, é o dia de hoje');
+  assert.equal(Store.channelDashboard('shopee', 7).revenue, 70);
+  assert.equal(Store.channelDashboard('mercadolivre', 30).noProfit, 0);
+
+  // Venda de produto sem custo: entra no valor vendido e o cartão avisa que o lucro está incompleto.
+  Store.replaceSales([
+    sale(daysAgo(0, 9), 'mercadolivre', 20),
+    sale(daysAgo(0, 9), 'mercadolivre', 30, { items: [{ name: 'B', qty: 1, unitPrice: 30, fees: 5 }] })
+  ]);
+  const { revenue, profit, noProfit } = Store.channelDashboard('mercadolivre', 1);
+  assert.deepEqual([revenue, profit, noProfit], [50, 10, 1]);
+});
+
 test('segredos de marketplace nunca ficam no navegador', () => {
   const Store = freshStore();
   Store.saveMarketplace('mercadolivre', { credentials: { clientId: 'id', clientSecret: 'segredo', accessToken: 'tok' } });
