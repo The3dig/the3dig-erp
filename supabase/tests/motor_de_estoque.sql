@@ -553,3 +553,57 @@ begin
 
   raise notice 'controle: testes passaram';
 end $$;
+
+-- Taxa certa (20270101200000_taxa_certa.sql): vale a taxa cadastrada até a loja dizer quanto cobrou.
+do $$
+declare
+  r jsonb;
+begin
+  perform set_config('request.jwt.claims', '{}', true); -- volta a ser o servidor
+  insert into public.products (id, sku, name, cost, price, stock) values
+    ('tsf_a', 'TSF-A', 'Pomada', 5, 20, 20), ('tsf_b', 'TSF-B', 'Bola', 3, 10, 20);
+  update public.marketplaces set commission_pct = 20, fixed_fee = 4, auto_stock = false where id = 'shopee';
+
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-A","qty":2,"unit_price":20,"fees":null},{"sku":"TSF-B","qty":1,"unit_price":10}]}');
+  assert r ->> 'result' = 'created' and (select total = 50 and profit = 15 from public.sales where id = 'shopee_TSF1'), 'sem a taxa da loja, vale a cadastrada: 50 - 13 de custo - 22 de taxa';
+  assert (select amount = 28 from public.cash_entries where id = 'cx_shopee_TSF1'), 'e o A receber também desconta a taxa';
+
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10,"fees":3.25},{"sku":"tsf-a","qty":2,"unit_price":21,"fees":10.50}]}');
+  assert r ->> 'result' = 'updated' and (select total = 52 and profit = 25.25 and margin_pct = 48.56 from public.sales where id = 'shopee_TSF1'), 'a loja disse o valor final: a venda usa ele';
+  assert (select items -> 0 ->> 'sku' = 'TSF-A' and (items -> 0 ->> 'fees')::numeric = 10.50 and (items -> 0 ->> 'profit')::numeric = 21.50
+            and (items -> 1 ->> 'fees')::numeric = 3.25 from public.sales where id = 'shopee_TSF1'), 'cada item com a taxa dele';
+  assert (select amount = 38.25 from public.cash_entries where id = 'cx_shopee_TSF1'), 'o A receber acompanha';
+  assert (select stock from public.products where id = 'tsf_a') = 18, 'acertar a taxa não mexe no estoque';
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10,"fees":3.25},{"sku":"TSF-A","qty":2,"unit_price":21,"fees":10.5}]}');
+  assert r ->> 'result' = 'unchanged', 'o mesmo valor de novo não muda nada';
+
+  -- Resposta pela metade não estraga o que está certo.
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10,"fees":9},{"sku":"TSF-A","qty":2,"unit_price":21}]}');
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-A","qty":2,"unit_price":21,"fees":9}]}');
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-B","qty":2,"unit_price":10,"fees":9},{"sku":"TSF-A","qty":2,"unit_price":21,"fees":9}]}');
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[]}');
+  assert r ->> 'result' = 'unchanged' and (select total = 52 and profit = 25.25 from public.sales where id = 'shopee_TSF1'), 'só acerta quando o pedido vem inteiro';
+
+  -- Dinheiro que já caiu não muda; venda cancelada também não.
+  update public.cash_entries set status = 'realizado' where id = 'cx_shopee_TSF1';
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10,"fees":3},{"sku":"TSF-A","qty":2,"unit_price":21,"fees":10}]}');
+  assert (select profit = 26 from public.sales where id = 'shopee_TSF1') and (select amount = 38.25 from public.cash_entries where id = 'cx_shopee_TSF1'), 'o que já foi recebido fica como está';
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"cancelled"}');
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF1","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10,"fees":1},{"sku":"TSF-A","qty":2,"unit_price":21,"fees":1}]}');
+  assert (select status = 'cancelled' and profit = 26 from public.sales where id = 'shopee_TSF1'), 'cancelada fica como está';
+
+  -- Venda digitada à mão, com taxa calculada: a loja conectou depois e trouxe o valor real.
+  insert into public.sales (id, sale_at, channel, channel_id, external_id, total, profit, items, stock_applied) values
+    ('tsf_mao', now(), 'Shopee', 'shopee', 'TSF2', 20, 7, '[{"productId":"tsf_a","sku":"TSF-A","name":"Pomada","qty":1,"unitPrice":20,"cost":5,"fees":8,"profit":7}]', true);
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF2","status":"paid","count_stock":false,"items":[{"sku":"TSF-A","qty":1,"unit_price":20,"fees":6.20}]}');
+  assert r ->> 'result' = 'updated' and (select profit = 8.80 and total = 20 from public.sales where id = 'tsf_mao'), 'a venda digitada recebe a taxa real';
+
+  -- Duas linhas iguais e um item que o ERP não conhece.
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF3","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10},{"sku":"TSF-B","qty":1,"unit_price":10},{"sku":"","name":"Sem SKU","qty":1,"unit_price":30}]}');
+  r := public.apply_order('{"channel":"shopee","external_id":"TSF3","status":"paid","items":[{"sku":"TSF-B","qty":1,"unit_price":10,"fees":2},{"sku":"TSF-B","qty":1,"unit_price":10,"fees":2.50},{"sku":"","name":"Sem SKU","qty":1,"unit_price":30,"fees":7}]}');
+  assert r ->> 'result' = 'updated' and (select profit is null and total = 50 and (items -> 2 ->> 'fees')::numeric = 7
+            and (items -> 0 ->> 'fees')::numeric + (items -> 1 ->> 'fees')::numeric = 4.50 from public.sales where id = 'shopee_TSF3'), 'linha repetida recebe a sua, e sem custo conhecido não inventa lucro';
+  assert (select amount = 38.50 from public.cash_entries where id = 'cx_shopee_TSF3'), 'o A receber soma tudo';
+
+  raise notice 'taxa certa: testes passaram';
+end $$;
