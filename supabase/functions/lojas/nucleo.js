@@ -9,17 +9,18 @@
  * Cada loja tem um arquivo que só traduz o jeito dela. Estoque, custo, lucro e "não repetir
  * pedido" são do banco (apply_order), então um aviso repetido ou atrasado nunca estraga nada. */
 import { cancelMessage, createAvisos, saleMessage, troubleMessage } from './avisos.js';
-import { base64url, DAY, ERP_URL, MINUTE, Recusa, revoked } from './base.js';
+import { base64url, chunk, DAY, ERP_URL, MINUTE, Recusa, revoked } from './base.js';
+import { magalu } from './magalu.js';
 import { mercadolivre } from './mercadolivre.js';
+import { shopee } from './shopee.js';
 
 const REVIEW_EVERY = 60 * MINUTE;   // confere os anúncios e os pedidos que ainda não chegaram ao fim
 const HISTORY = 30 * DAY;           // pedidos trazidos ao ligar a loja (não mexem no estoque)
 const WORK_TIME = 100_000;          // o Supabase encerra a função em 150 s: para antes, o relógio continua
 
-const STORES = { mercadolivre };
+const STORES = { mercadolivre, shopee, magalu };
 
 const iso = (time) => new Date(time).toISOString();
-const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /** Faz várias coisas ao mesmo tempo, sem passar de `size` por vez. */
 async function pool(list, size, work) {
@@ -234,7 +235,7 @@ export function createLojas(options) {
       get token() { return row.access_token; },
       http: http.bind(null, store.name),
       async call(url, request) {
-        const send = () => shop.http(...store.sign({ shop, url, request: request || {} }));
+        const send = async () => shop.http(...await store.sign({ shop, url, request: request || {} }));
         const reply = await send();
         const expired = reply.status === 401 || (store.isExpired && store.isExpired(reply));
         // Acesso novinho recusado não é acesso vencido: renovar de novo só gastaria a chave.
@@ -581,7 +582,7 @@ export function createLojas(options) {
     if (!query.get('code')) return comeback(back, store.id, 'A autorização não foi concluída no site da loja.');
     try {
       await link(store, await store.exchange({
-        keys: await keysOf(store), query, redirectUri: redirectOf(store), verifier: saved.code_verifier, http: http.bind(null, store.name), now
+        keys: await keysOf(store), query, redirectUri: redirectOf(store), noticeUrl: noticeOf(store), verifier: saved.code_verifier, http: http.bind(null, store.name), now
       }));
       return comeback(back, store.id);
     } catch (error) {
@@ -687,7 +688,11 @@ export function createLojas(options) {
       if (door === 'aviso') {
         const store = storeOf(channel);
         const raw = request.method === 'POST' ? await request.text() : '';
-        const notice = raw ? await store.notice({ raw, request, url, keys: () => keysOf(store) }) : null;
+        const notice = raw ? await store.notice({
+          raw, request, url, noticeUrl: noticeOf(store), keys: () => keysOf(store),
+          // O que a loja entregou ao ligar (no Magalu, as senhas que assinam os avisos).
+          extra: async () => ((await db.select('marketplace_tokens', `channel=eq.${store.id}&select=extra`))[0] || {}).extra || {}
+        }) : null;
         if (notice) background(handleNotice(store, notice));
         return new Response(null); // 200 sem corpo: é o que as lojas esperam
       }

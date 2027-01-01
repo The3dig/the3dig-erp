@@ -1,5 +1,5 @@
 /* The3dig ERP — Mercado Livre, traduzido para o ERP. */
-import { badKeys, cents, MINUTE, Recusa, revoked } from './base.js';
+import { badKeys, byFives, cents, MINUTE, Recusa, revoked } from './base.js';
 
 const API = 'https://api.mercadolibre.com';
 const ID = 'mercadolivre';
@@ -122,7 +122,7 @@ function stepOf(order, shipment) {
   return 'novo';
 }
 
-/** Pedido do Mercado Livre → pedido do ERP. `together` = quantos pedidos vieram no mesmo carrinho. */
+/** Pedido do Mercado Livre → pedido do ERP. `together` = quantos pedidos vieram no mesmo carrinho. `freight` nulo = a loja não disse. */
 export function toOrder(order, { shipment = null, freight = 0, shipBy = null, together = 1 } = {}) {
   const tags = order.tags || [];
   let status = 'waiting';
@@ -137,7 +137,8 @@ export function toOrder(order, { shipment = null, freight = 0, shipBy = null, to
       qty: Number(line.quantity) || 0,
       unit_price: cents(line.unit_price),
       // sale_fee é por unidade. O frete que o vendedor paga entra como taxa: sem ele o lucro sai maior do que é.
-      fees: cents(Number(line.sale_fee || 0) * (Number(line.quantity) || 0) + (index ? 0 : freight)),
+      // Sem saber o frete, a taxa vai vazia: o ERP usa a taxa cadastrada e acerta quando a loja responder.
+      fees: freight === null ? null : cents(Number(line.sale_fee || 0) * (Number(line.quantity) || 0) + (index ? 0 : freight)),
       listing_id: [ID, item.id, item.variation_id].filter(Boolean).join(':')
     };
   });
@@ -175,7 +176,7 @@ async function withDetails(shop, order) {
   return toOrder(order, {
     shipment,
     together,
-    freight: Number((mine && mine.cost) || 0) / together, // carrinho: um frete só para vários pedidos
+    freight: isLive && !costs ? null : Number((mine && mine.cost) || 0) / together, // carrinho: um frete só para vários pedidos
     shipBy: (sla && sla.expected_date) || null
   });
 }
@@ -233,9 +234,7 @@ export const mercadolivre = {
       found.push(...(page.results || []));
       if (!(page.results || []).length || offset + 50 >= Number((page.paging && page.paging.total) || 0)) break;
     }
-    const out = [];
-    for (let i = 0; i < found.length; i += 5) out.push(...await Promise.all(found.slice(i, i + 5).map((order) => withDetails(shop, order))));
-    return out;
+    return byFives(found, (order) => withDetails(shop, order));
   },
 
   async order(shop, id) {
