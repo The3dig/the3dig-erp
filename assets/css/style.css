@@ -1679,6 +1679,28 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   white-space: nowrap;
 }
 
+/* Para onde foi o dinheiro das vendas: vendas − estas linhas = lucro. */
+.channel-bill {
+  display: grid;
+  gap: 2px;
+  margin: 0 12px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.channel-bill div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.channel-bill dd {
+  margin: 0;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .channel-dashboard-issue {
   margin: 0 12px 10px;
   padding: 8px 9px;
