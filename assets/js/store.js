@@ -1047,10 +1047,34 @@
       .map((product) => ({ product, level: ['negativo', 'zerado', 'baixo'][rank(product)] }));
   }
 
-  function todaySales() {
+  /** Vendas dos últimos dias contando hoje: 1 é só hoje, 7 é hoje e os seis dias anteriores. */
+  function salesOfLastDays(days) {
     if (!state) return [];
-    const key = utils.dateKey(new Date());
-    return state.sales.filter((sale) => sale.status !== 'cancelled' && utils.dateKey(sale.at) === key);
+    const first = new Date();
+    first.setDate(first.getDate() - (Math.max(1, Number(days) || 1) - 1));
+    const from = utils.dateKey(first);
+    const to = utils.dateKey(new Date());
+    return state.sales.filter((sale) => {
+      const day = utils.dateKey(sale.at);
+      return sale.status !== 'cancelled' && day >= from && day <= to;
+    });
+  }
+
+  function todaySales() {
+    return salesOfLastDays(1);
+  }
+
+  /** Quanto vendeu e quanto sobrou numa lista de vendas. */
+  function salesTotals(sales) {
+    const revenue = utils.round2(sales.reduce((sum, sale) => sum + sale.total, 0));
+    const profit = utils.round2(sales.reduce((sum, sale) => sum + (Number(sale.profit) || 0), 0));
+    return {
+      revenue,
+      profit,
+      marginPct: revenue > 0 ? utils.round2((profit / revenue) * 100) : 0,
+      orders: sales.length,
+      items: sales.reduce((sum, sale) => sum + sale.items.reduce((count, item) => count + item.qty, 0), 0)
+    };
   }
 
   /** Pedidos que ainda precisam sair. O prazo da loja vem primeiro; sem prazo, o mais antigo. */
@@ -1071,20 +1095,8 @@
   }
 
   function todayTotals() {
-    const sales = todaySales();
-    const revenue = utils.round2(sales.reduce((sum, sale) => sum + sale.total, 0));
-    const profit = utils.round2(sales.reduce((sum, sale) => sum + (Number(sale.profit) || 0), 0));
-    const items = sales.reduce((sum, sale) => (
-      sum + sale.items.reduce((itemSum, item) => itemSum + item.qty, 0)
-    ), 0);
-    return {
-      revenue,
-      profit,
-      marginPct: revenue > 0 ? utils.round2((profit / revenue) * 100) : 0,
-      orders: sales.length,
-      items,
-      average: sales.length ? utils.round2(revenue / sales.length) : 0
-    };
+    const totals = salesTotals(todaySales());
+    return { ...totals, average: totals.orders ? utils.round2(totals.revenue / totals.orders) : 0 };
   }
 
   function inventorySummary() {
@@ -1119,21 +1131,17 @@
     };
   }
 
-  function channelDashboard(channelId) {
+  /** Cartão da loja no painel. `days` só muda as vendas e o lucro; o resto é sempre de agora. */
+  function channelDashboard(channelId, days) {
     if (!state) {
-      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, products: 0, units: 0, low: 0, missingCost: 0, toShip: 0, attention: 0, status: marketplaceStatus(channelId) };
+      return { revenue: 0, profit: 0, marginPct: 0, orders: 0, items: 0, noProfit: 0, products: 0, units: 0, low: 0, missingCost: 0, toShip: 0, attention: 0, status: marketplaceStatus(channelId) };
     }
 
-    const sales = todaySales().filter((sale) => {
+    const sales = salesOfLastDays(days).filter((sale) => {
       if (sale.channelId) return sale.channelId === channelId;
       const market = MARKETPLACES.find((item) => item.id === channelId);
       return market ? String(sale.channel).toLowerCase() === market.name.toLowerCase() : false;
     });
-    const revenue = utils.round2(sales.reduce((sum, sale) => sum + sale.total, 0));
-    const profit = utils.round2(sales.reduce((sum, sale) => sum + (Number(sale.profit) || 0), 0));
-    const items = sales.reduce((sum, sale) => (
-      sum + sale.items.reduce((itemSum, item) => itemSum + item.qty, 0)
-    ), 0);
     // Produto "está no canal" quando tem preço para ele.
     const products = state.products.filter((product) => {
       const entry = product.channelPrices && product.channelPrices[channelId];
@@ -1150,11 +1158,9 @@
     const attention = low.length + missingCost.length;
 
     return {
-      revenue,
-      profit,
-      marginPct: revenue > 0 ? utils.round2((profit / revenue) * 100) : 0,
-      orders: sales.length,
-      items,
+      ...salesTotals(sales),
+      // Sem o custo do produto não há lucro para somar: o cartão avisa em vez de mostrar a menos.
+      noProfit: sales.filter((sale) => sale.profit == null).length,
       products: products.length,
       units,
       low: low.length,
