@@ -431,3 +431,59 @@ begin
 
   raise notice 'motor de estoque: situações difíceis passaram';
 end $$;
+
+-- "Não mexer": o anúncio que vende bem fica como está, mesmo com a correção ligada.
+do $$
+declare
+  v_user uuid;
+  v_list text[];
+  v_far text;
+begin
+  select user_id into v_user from public.erp_members limit 1;
+  insert into public.products (id, sku, name, cost, price, stock) values
+    ('tsn_a', 'TSN-A', 'Pomada que vende', 5, 20, 10), ('tsn_b', 'TSN-B', 'Outro produto', 5, 20, 10);
+  update public.marketplaces set stock_cap = null, stock_reserve = 0, auto_stock = true, enabled = true, api_connected = true, hands_off = '{}' where id in ('mercadolivre', 'shopee');
+  insert into public.marketplace_listings (id, channel, item_id, sku, title, stock) values
+    ('mercadolivre:TSN1', 'mercadolivre', 'TSN1', 'tsn-a', 'Pomada', 40),
+    ('mercadolivre:TSN2', 'mercadolivre', 'TSN2', 'TSN-B', 'Outro', 40),
+    ('shopee:TSN1', 'shopee', 'TSN1', 'TSN-A', 'Pomada', 40);
+  assert (select count(*) from public.marketplace_listings where id like '%:TSN%' and sync_state = 'pendente') = 3, 'sem trava, os três seriam corrigidos';
+
+  perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.set_hands_off('mercadolivre', ' tsn-a ', true);
+  v_list := public.set_hands_off('mercadolivre', 'TSN-A', true);
+  reset role;
+  assert v_list = array['TSN-A'], 'travar duas vezes não repete: ' || v_list::text;
+  assert (select sync_state = 'ok' and stock = 40 and wanted = 10 from public.marketplace_listings where id = 'mercadolivre:TSN1'), 'travado sai da fila e continua mostrando quanto tem';
+  assert (select sync_state from public.marketplace_listings where id = 'mercadolivre:TSN2') = 'pendente', 'os outros da mesma loja continuam sendo corrigidos';
+
+  perform public.adjust_stock('TSN-A', -3, 'venda', null);
+  assert (select sync_state = 'ok' and wanted = 7 from public.marketplace_listings where id = 'mercadolivre:TSN1'), 'vendeu em outro lugar: o travado não entra na fila';
+  assert (select sync_state = 'pendente' and wanted = 7 from public.marketplace_listings where id = 'shopee:TSN1'), 'e a outra loja recebe a quantidade nova';
+  perform public.listing_pushed('mercadolivre:TSN1', null, 'erro antigo');
+  insert into public.marketplace_listings (id, channel, item_id, sku, title, stock) values ('mercadolivre:TSN3', 'mercadolivre', 'TSN3', 'TSN-A', 'Anúncio novo', 99);
+  update public.marketplace_listings set next_try_at = null where id like '%:TSN%';
+  assert not exists (select 1 from public.next_listings_to_push(200) where sku ilike 'TSN-A' and channel = 'mercadolivre'), 'nada do produto travado é mandado, nem anúncio novo';
+
+  update public.products set sku = 'TSN-A9' where id = 'tsn_a';
+  assert (select hands_off from public.marketplaces where id = 'mercadolivre') = array['TSN-A9'], 'trocou o código: a trava vai junto';
+  assert (select sync_state from public.marketplace_listings where id = 'mercadolivre:TSN1') = 'ok', 'e o anúncio continua travado';
+
+  set local role authenticated;
+  v_list := public.set_hands_off('mercadolivre', 'tsn-a9', false);
+  reset role;
+  assert v_list = '{}'::text[] and (select sync_state from public.marketplace_listings where id = 'mercadolivre:TSN1') = 'pendente', 'soltou: volta a ser corrigido';
+
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    perform public.set_hands_off('mercadolivre', 'TSN-B', true);
+    v_far := 'passou';
+  exception when others then v_far := 'barrado';
+  end;
+  reset role;
+  assert v_far = 'barrado', 'quem não é do ERP não trava nem solta';
+
+  raise notice 'não mexer: testes passaram';
+end $$;
