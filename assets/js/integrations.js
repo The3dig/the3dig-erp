@@ -15,8 +15,8 @@
     mercadolivre: {
       setup: [
         'Abra o site abaixo e entre com a conta da loja.',
-        'Em Minhas aplicações, abra o aplicativo do ERP e toque em Mostrar ao lado de Client Secret, a chave secreta.',
-        'Copie, cole aqui e toque em Guardar. Depois é só conectar.'
+        'Em Minhas aplicações, toque nos três pontinhos do aplicativo do ERP e em Editar. O site pode pedir um código do seu celular.',
+        'Toque no olho ao lado de Chave secreta, copie, cole aqui e toque em Guardar. Depois é só conectar.'
       ],
       site: ['Abrir o Mercado Livre Developers', 'https://developers.mercadolivre.com.br/devcenter'],
       fields: [['client_id', 'ID do aplicativo'], ['client_secret', 'Chave secreta']]
@@ -188,6 +188,20 @@
 
   const isLinked = (listing) => listing.wanted !== null && listing.wanted !== undefined;
 
+  const handsOffOf = (channel) => {
+    const store = Store();
+    return (store && store.state && (store.state.marketplaces[channel] || {}).handsOff) || [];
+  };
+
+  /** Anúncio que está vendendo bem: a pessoa pediu para o ERP só olhar, sem mudar quantidade nem preço. */
+  const isHandsOff = (listing) => handsOffOf(listing.channel).includes(upper(listing.sku));
+
+  /** Nomes dos produtos em que o ERP não mexe nesta loja. */
+  const handsOffNames = (channel) => handsOffOf(channel).map((sku) => {
+    const product = Store().findBySku(sku);
+    return product ? product.name : sku;
+  });
+
   /**
    * Loja mostrando uma quantidade que precisa de correção. Na loja corrigida à mão, mostrar um pouco
    * menos não atrapalha: só pede quando mostra mais do que deveria (venderia sem ter) ou menos da
@@ -195,6 +209,7 @@
    */
   function isWrong(listing) {
     if (!isLinked(listing) || listing.locked || listing.stock === null) return false;
+    if (isHandsOff(listing)) return listing.wanted === 0 && listing.stock > 0; // acabou aqui e a loja continua vendendo
     if (listing.source === 'manual' && listing.stock <= listing.wanted) return listing.stock * 2 < listing.wanted;
     return listing.stock !== listing.wanted;
   }
@@ -216,7 +231,7 @@
   /** O que muda nos anúncios desta loja com estes limites (para a pessoa conferir antes de ligar). */
   function differences(channel, limits) {
     const products = new Map(Store().state.products.map((product) => [upper(product.sku), product]));
-    return listings.filter((listing) => listing.channel === channel && !listing.locked).reduce((out, listing) => {
+    return listings.filter((listing) => listing.channel === channel && !listing.locked && !isHandsOff(listing)).reduce((out, listing) => {
       const product = products.get(upper(listing.sku));
       if (!product) return out;
       const cap = limits.stockCap == null ? Infinity : limits.stockCap;
@@ -231,6 +246,12 @@
   async function linkListing(id, sku) {
     await rpc('link_listing', { p_id: id, p_sku: sku });
     await refreshListings();
+  }
+
+  /** Trava (ou solta) o produto deste anúncio nesta loja. */
+  async function setHandsOff(listing, on) {
+    await rpc('set_hands_off', { p_channel: listing.channel, p_sku: listing.sku, p_on: on });
+    await Promise.all([Sync().refresh(['marketplaces']), refreshListings()]);
   }
 
   async function retry(channel) {
@@ -311,6 +332,9 @@
     listingsOf,
     isLinked,
     isWrong,
+    isHandsOff,
+    handsOffNames,
+    setHandsOff,
     differences,
     linkListing,
     retry,
