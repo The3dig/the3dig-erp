@@ -404,13 +404,15 @@ export function createLojas(options) {
     return result;
   }
 
-  /** O que muda de preço nesta loja para ficar igual ao ERP. */
+  /** O que muda de preço nesta loja para ficar igual ao ERP. Produto em que a pessoa pediu para não mexer fica fora. */
   async function pricePlan(store) {
-    const [listings, products] = await Promise.all([
+    const [market, listings, products] = await Promise.all([
+      marketOf(store.id),
       db.select('marketplace_listings', `channel=eq.${store.id}&source=eq.api&select=id,item_id,variation_id,sku,title,price,status&order=id`),
       db.select('products', 'select=sku,situation,channel_prices&order=id')
     ]);
     const bySku = new Map(products.map((product) => [product.sku.toUpperCase(), product]));
+    (market.hands_off || []).forEach((sku) => bySku.delete(sku));
     return listings.reduce((changes, listing) => {
       const product = bySku.get(String(listing.sku || '').toUpperCase());
       const saved = product && product.situation === 'ativo' && product.channel_prices && product.channel_prices[store.id];

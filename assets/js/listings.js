@@ -15,13 +15,14 @@
     const config = Store.state.marketplaces[listing.channel];
     return Boolean(listing.source === 'api' && config && config.apiConnected && config.enabled && config.autoStock);
   };
+  const handsOff = (listing) => Integrations.isHandsOff(listing);
 
   /** Em que pé está o anúncio. "corrigindo" se resolve sozinho; os outros esperam alguém. */
   function stateOf(listing) {
     if (listing.sync_state === 'erro') return 'erro';
     if (!Integrations.isLinked(listing)) return 'solto';
-    if (Integrations.isWrong(listing)) return auto(listing) ? 'corrigindo' : 'errado';
-    return 'certo';
+    if (Integrations.isWrong(listing)) return auto(listing) && !handsOff(listing) ? 'corrigindo' : 'errado';
+    return handsOff(listing) ? 'travado' : 'certo';
   }
 
   const FILTERS = [
@@ -52,18 +53,20 @@
   const button = (attr, id, icon, label, tone) => (
     `<button type="button" class="btn ${tone || 'btn-ghost'} btn-sm" ${attr}="${esc(id)}">${icon ? `<svg class="icon"><use href="#${icon}"/></svg>` : ''}${label}</button>`
   );
-  const iconButton = (attr, id, icon, label) => (
-    `<button type="button" class="icon-btn" ${attr}="${esc(id)}" title="${label}" aria-label="${label}"><svg class="icon"><use href="#${icon}"/></svg></button>`
+  const iconButton = (attr, id, icon, label, on) => (
+    `<button type="button" class="icon-btn" ${attr}="${esc(id)}" title="${label}" aria-label="${label}"${on === undefined ? '' : ` aria-pressed="${on}"`}><svg class="icon"><use href="#${icon}"/></svg></button>`
   );
 
   function rowHtml(listing) {
     const state = stateOf(listing);
     const product = Store.findBySku(listing.sku || '');
     const manual = listing.source === 'manual';
+    const still = handsOff(listing);
     const now = listing.stock == null ? '?' : listing.stock;
     const quantity = {
       certo: `<strong>${now}</strong><span>${listing.locked ? 'estoque na loja (Full)' : 'certo'}</span>`,
-      errado: `<strong>${now} → ${listing.wanted}</strong><span>${manual ? 'corrigir na loja' : 'errado na loja'}</span>`,
+      travado: `<strong>${now}</strong><span>não mexo · você tem ${listing.wanted}</span>`,
+      errado: `<strong>${now} → ${listing.wanted}</strong><span>${still ? 'acabou: corrija na loja' : manual ? 'corrigir na loja' : 'errado na loja'}</span>`,
       corrigindo: `<strong>${now} → ${listing.wanted}</strong><span>corrigindo…</span>`,
       solto: `<strong>${now}</strong><span>sem produto</span>`,
       erro: `<strong>${now} → ${listing.wanted == null ? '?' : listing.wanted}</strong><span>a loja recusou</span>`
@@ -71,10 +74,11 @@
     const actions = [
       state === 'solto' ? button('data-listing-link', listing.id, 'i-link', 'Ligar ao produto', 'btn-primary') : '',
       state === 'errado' && manual ? button('data-listing-fixed', listing.id, 'i-check', 'Já corrigi', 'btn-soft') : '',
-      state === 'errado' && !manual ? button('data-market-open', listing.channel, 'i-sliders', 'Corrigir sozinho', 'btn-soft') : '',
+      state === 'errado' && !manual && !still ? button('data-market-open', listing.channel, 'i-sliders', 'Corrigir sozinho', 'btn-soft') : '',
       state === 'erro' ? button('data-listing-retry', listing.channel, 'i-refresh', 'Tentar de novo', 'btn-soft') : '',
       listing.permalink && /^https:\/\//.test(listing.permalink)
         ? `<a class="icon-btn" href="${esc(listing.permalink)}" target="_blank" rel="noopener" title="Abrir na loja" aria-label="Abrir na loja"><svg class="icon"><use href="#i-link"/></svg></a>` : '',
+      state !== 'solto' && !manual ? iconButton('data-listing-lock', listing.id, 'i-lock', still ? 'O ERP não mexe neste anúncio. Toque para deixar mexer' : 'Não mexer neste anúncio', still) : '',
       state !== 'solto' && !manual ? iconButton('data-listing-link', listing.id, 'i-refresh', 'Trocar o produto ligado') : '',
       manual ? iconButton('data-listing-edit', listing.id, 'i-pencil', 'Editar') : '',
       manual ? iconButton('data-listing-remove', listing.id, 'i-trash', 'Tirar da lista') : ''
@@ -104,7 +108,7 @@
     </li>`;
 
   function counts(listings) {
-    const out = { errado: 0, solto: 0, erro: 0, corrigindo: 0, certo: 0, todos: listings.length };
+    const out = { errado: 0, solto: 0, erro: 0, corrigindo: 0, travado: 0, certo: 0, todos: listings.length };
     listings.forEach((listing) => { out[stateOf(listing)] += 1; });
     return out;
   }
@@ -201,6 +205,22 @@
     if (product) await act(() => Integrations.linkListing(id, product.sku), `Ligado a ${product.sku}`);
   }
 
+  /** Está vendendo bem? Trava: o ERP só olha. Soltar pede confirmação, porque a loja pode mudar na hora. */
+  async function lock(id) {
+    const listing = byId(id);
+    const store = market(listing.channel).name;
+    const on = !handsOff(listing);
+    if (!on) {
+      const answer = await Dialog.confirm({
+        title: 'Deixar o ERP mexer neste anúncio?',
+        message: `${listing.title} · ${store}\nHoje a loja mostra ${listing.stock == null ? '?' : listing.stock} e você tem ${listing.wanted}. A quantidade volta a ser corrigida pelo ERP.`,
+        confirmLabel: 'Deixar mexer'
+      });
+      if (!answer) return;
+    }
+    await act(() => Integrations.setHandsOff(listing, on), on ? `O ERP não mexe mais neste produto em ${store}` : `${store} volta a ser corrigida neste produto`);
+  }
+
   /** Loja sem ligação automática: a pessoa anota o anúncio e o ERP avisa quando a quantidade ficar errada. */
   async function edit(id) {
     const before = id ? byId(id) : null;
@@ -269,6 +289,7 @@
       view.limit = PAGE;
       render();
     } else if (at('link')) link(at('link'));
+    else if (at('lock')) lock(at('lock'));
     else if (at('fixed')) act(() => Integrations.markFixed(byId(at('fixed'))), 'Quantidade conferida');
     else if (at('retry')) act(() => Integrations.retry(at('retry')), 'Tentando de novo');
     else if (at('new') !== null) edit(null);

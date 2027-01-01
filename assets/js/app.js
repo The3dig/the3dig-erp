@@ -251,6 +251,7 @@
     els.marketAutoStock = $('#marketAutoStock');
     els.marketReserve = $('#marketReserve');
     els.marketCap = $('#marketCap');
+    els.marketHandsOff = $('#marketHandsOff');
     els.marketFormError = $('#marketFormError');
     els.clearMarketBtn = $('#clearMarketBtn');
 
@@ -2838,6 +2839,9 @@
     els.marketAutoStock.disabled = !config.apiConnected;
     els.marketReserve.value = config.stockReserve ? String(config.stockReserve) : '';
     els.marketCap.value = config.stockCap == null ? '' : String(config.stockCap);
+    const still = Integrations.handsOffNames(marketId);
+    els.marketHandsOff.hidden = !still.length;
+    els.marketHandsOff.textContent = `Nestes o ERP não mexe em ${market.name}: ${still.join('; ')}.`;
     els.marketConnectBox.innerHTML = renderMarketConnectBox(market, config);
     els.clearMarketBtn.hidden = !config.apiConnected;
 
@@ -2904,7 +2908,8 @@
           ? `${plural(changes.length, 'anúncio vai mudar', 'anúncios vão mudar')} de quantidade agora. Depois disso, cada venda ou contagem corrige a loja na hora.`
           : 'As quantidades de hoje já estão certas. Daqui para frente, cada venda ou contagem corrige a loja na hora.',
         lines: changes.slice(0, 12).map(({ listing, from, to }) => `${listing.sku} · ${listing.title}: ${from == null ? '?' : from} → ${to}`)
-          .concat(changes.length > 12 ? [`e mais ${changes.length - 12}`] : []),
+          .concat(changes.length > 12 ? [`e mais ${changes.length - 12}`] : [])
+          .concat(Integrations.handsOffNames(marketId).map((name) => `Não mexo: ${name}`)),
         confirmLabel: 'Ligar a correção'
       });
       if (!answer) return;

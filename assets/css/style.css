@@ -4227,6 +4227,8 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .listing-row.is-errado .listing-qty strong { color: var(--red); }
 .listing-row.is-certo .listing-qty strong { color: var(--green); }
 .listing-actions { display: flex; align-items: center; gap: 6px; }
+.listing-actions .icon-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.hands-off { margin-top: 10px; font-size: 13px; font-weight: 550; color: var(--ink-2); }
 
 /* ---------- Subir em lote ---------- */
 

@@ -349,6 +349,21 @@ test('manda a quantidade: todas as variações vão juntas e a recusa fica no an
   assert.match(s.market().last_error, /venceu/);
 });
 
+test('"não mexer": mandar os preços do ERP pula o produto travado', async () => {
+  const s = server();
+  s.ml.addItem({ id: 'MLB1', title: 'Pomada', price: 25, attributes: sku('POM-1') });
+  s.ml.addItem({ id: 'MLB2', title: 'Cabo', price: 30, attributes: sku('CAB-1') });
+  await s.connect();
+  s.db.tables.products = ['Pom-1', 'CAB-1'].map((code) => ({ id: code, sku: code, situation: 'ativo', channel_prices: { mercadolivre: { price: 19.9 } } }));
+  s.market().hands_off = ['POM-1'];
+  assert.deepEqual((await s.act('prices', { channel: 'mercadolivre', dryRun: true })).changes.map((change) => change.sku), ['CAB-1']);
+  await s.act('prices', { channel: 'mercadolivre', dryRun: false });
+  assert.deepEqual([s.ml.items.get('MLB1').price, s.ml.items.get('MLB2').price], [25, 19.9]);
+
+  delete s.market().hands_off; // banco ainda sem a coluna
+  assert.equal((await s.act('prices', { channel: 'mercadolivre', dryRun: true })).changes.length, 1);
+});
+
 test('só atende quem tem login no ERP ou o bilhete do banco', async () => {
   const s = server();
   assert.equal((await s.act('sync', { channel: 'mercadolivre' }, {})).status, 401);

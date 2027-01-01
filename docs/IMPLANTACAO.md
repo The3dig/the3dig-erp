@@ -26,7 +26,8 @@ No **SQL Editor** do Supabase:
 
 2. Todo o conteúdo de `supabase/migrations/20261231000000_motor_de_estoque.sql`. Pode ser rodado
    mais de uma vez.
-3. Conferência: `supabase/tests/motor_de_estoque.sql` dentro de `begin; … rollback;`. Não dá erro e
+3. Todo o conteúdo de `supabase/migrations/20261231200000_nao_mexer.sql`.
+4. Conferência: `supabase/tests/motor_de_estoque.sql` dentro de `begin; … rollback;`. Não dá erro e
    não grava nada.
 
 ## 3. Servidor das lojas
@@ -38,7 +39,8 @@ Publique `lojas`, `ml-auth` e `ml-webhook` com **Verify JWT desligado**
 
 1. Lojas → Mercado Livre → **Conectar** e autorize com a conta da loja.
 2. Anúncios: resolva os que ficaram **sem produto**.
-3. Confira as diferenças que o ERP mostra em Lojas → Configurar.
+3. Confira as diferenças que o ERP mostra em Lojas → Configurar. Feche o cadeado, em Anúncios, do que
+   está vendendo bem e deve ficar como está.
 4. Desligue o estoque desta loja no sistema antigo e só então ligue **Corrigir a quantidade sozinho**.
    Dois sistemas corrigindo a mesma loja brigam entre si.
 5. Pare qualquer rotina que ainda anote as vendas desta loja no ERP por fora. O pedido repetido é

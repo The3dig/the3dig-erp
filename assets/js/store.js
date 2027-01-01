@@ -348,6 +348,7 @@
         autoStock: false,
         stockReserve: 0,
         stockCap: null,
+        handsOff: [],
         updatedAt: null,
         lastSync: null,
         lastError: '',
@@ -373,6 +374,7 @@
         autoStock: src.autoStock === true,
         stockReserve: Math.max(0, Math.floor(Number(src.stockReserve) || 0)),
         stockCap: src.stockCap == null ? null : Math.max(0, Math.floor(Number(src.stockCap) || 0)),
+        handsOff: Array.isArray(src.handsOff) ? src.handsOff.map(String) : [], // SKUs em que o ERP não mexe nesta loja
         updatedAt: validIso(src.updatedAt),
         lastSync: validIso(src.lastSync),
         lastError: typeof src.lastError === 'string' ? src.lastError.slice(0, 300) : '',
@@ -2089,6 +2091,7 @@
         config.autoStock = row.auto_stock === true;
         config.stockReserve = Math.max(0, Math.floor(Number(row.stock_reserve) || 0));
         config.stockCap = row.stock_cap == null ? null : Math.max(0, Math.floor(Number(row.stock_cap) || 0));
+        config.handsOff = Array.isArray(row.hands_off) ? row.hands_off.map(String) : [];
         config.updatedAt = validIso(row.updated_at) || config.updatedAt;
         changed += 1;
       });
