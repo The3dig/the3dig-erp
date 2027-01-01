@@ -17,7 +17,7 @@ const known = new Set(['FUT-APT-001', 'BEL-POM-001', 'BEL-POM-001-K2']);
 const summary = (group) => [group.sku, group.name, group.photos.map((photo) => photo.kind)];
 
 test('lote: pastas do Drive viram produtos, com o papel de cada foto', () => {
-  const { Bulk } = open('bulk');
+  const { Bulk } = open('photos', 'bulk');
   const out = Bulk.groupFiles(files(
     '02_Produtos/FUT-APT-001 - Apito de Metal/01_Originais/IMG_1.jpg',
     '02_Produtos/FUT-APT-001 - Apito de Metal/02_Novas/Selecionadas/capa.jpg',
@@ -33,13 +33,23 @@ test('lote: pastas do Drive viram produtos, com o papel de cada foto', () => {
     ['BEL-POM-001-K2', 'Pomada (kit 2)', ['novas']],
     [null, 'Luminária de Mesa', ['soltas']]
   ]);
+  assert.deepEqual(plain(out.groups[0].clips).map((clip) => [clip.name, clip.kind]), [['video.mp4', 'videos']]);
   assert.equal(out.sheets.length, 1);
-  assert.equal(out.videos, 1);
+  assert.equal(out.videos, 0);
   assert.equal(out.ignored, 1);
 });
 
+test('lote: vídeo só sobe de produto conhecido e se couber; sozinho não cria produto', () => {
+  const { Bulk, Photos } = open('photos', 'bulk');
+  const list = files('Instagram/reels.mp4', 'FUT-APT-001 - Apito/03_Videos/grande.mov', 'FUT-APT-001 - Apito/04_Referencias/loja.mp4', 'BEL-POM-001_video.mp4');
+  list[1].size = Photos.VIDEO_MAX + 1;
+  const out = Bulk.groupFiles(list, known);
+  assert.deepEqual(plain(out.groups).map((group) => [group.sku, group.photos.length, group.clips.length]), [['BEL-POM-001', 0, 1]]);
+  assert.deepEqual([out.videos, out.references], [2, 1]);
+});
+
 test('lote: foto de fornecedor e de concorrente nunca sobe', () => {
-  const { Bulk } = open('bulk');
+  const { Bulk } = open('photos', 'bulk');
   const out = Bulk.groupFiles(files(
     'FUT-APT-001 - Apito/04_Referencias/site.jpg',
     'FUT-APT-001 - Apito/04_Referências/Loja Fulano/anuncio.jpg',
@@ -53,7 +63,7 @@ test('lote: foto de fornecedor e de concorrente nunca sobe', () => {
 });
 
 test('lote: lixo de ZIP e pasta "não usar" ficam de fora; foto solta usa o código do nome', () => {
-  const { Bulk } = open('bulk');
+  const { Bulk } = open('photos', 'bulk');
   const out = Bulk.groupFiles(files(
     '__MACOSX/02_Produtos/._a.jpg',
     'BEL-POM-001 - Pomada/NÃO USAR - antigas/b.jpg',
@@ -67,7 +77,7 @@ test('lote: lixo de ZIP e pasta "não usar" ficam de fora; foto solta usa o cód
 });
 
 test('lote: escolhe as melhores fotos, capa na frente, sem repetir, no máximo 9', () => {
-  const { Bulk } = open('bulk');
+  const { Bulk } = open('photos', 'bulk');
   const photo = (kind, name, size) => ({ kind, name, size, path: `${kind}/${name}` });
   const names = (photos) => plain(Bulk.choosePhotos({ photos })).map((item) => item.name);
   assert.deepEqual(names([
@@ -80,7 +90,7 @@ test('lote: escolhe as melhores fotos, capa na frente, sem repetir, no máximo 9
 });
 
 test('lote: produto sem código ganha o próximo livre; nome parecido avisa', () => {
-  const { Bulk } = open('bulk');
+  const { Bulk } = open('photos', 'bulk');
   assert.equal(Bulk.suggestSku('Elástico de Cabelo 50 peças', new Set(['BEL-ELA-001', 'BEL-ELA-002'])), 'BEL-ELA-003');
   assert.equal(Bulk.suggestSku('Kit Garrafa Térmica', new Set()), 'CAS-GAR-001');
   const products = [{ sku: 'A', name: 'Apito de Metal 2 Peças com Cordão Laranja' }, { sku: 'B', name: 'Bola de Futebol' }];
@@ -89,7 +99,7 @@ test('lote: produto sem código ganha o próximo livre; nome parecido avisa', ()
 });
 
 test('planilha: linha sem código usa o produto que já tem esse nome', () => {
-  const { Bulk, Importer, Store } = open('importer', 'bulk');
+  const { Bulk, Importer, Store } = open('importer', 'photos', 'bulk');
   Store.importProducts([{ sku: 'ELE-VEN-001', name: 'Mini Ventilador USB', cost: 10 }], { mode: 'merge' });
   const { products } = Importer.parse('SKU;Produto;Custo\r\n;mini ventilador usb;12\r\n;Ventilador de Mesa;40\r\n;Ventilador de Teto;90', { newSku: Bulk.rowSku(Bulk.usedSkus()) });
   assert.deepEqual(plain(products).map((product) => product.sku), ['ELE-VEN-001', 'CAS-VEN-001', 'CAS-VEN-002']);

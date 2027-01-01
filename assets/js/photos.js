@@ -1,23 +1,40 @@
-/* The3dig ERP — fotos dos produtos.
- * A foto original mora no Drive. No ERP entra uma cópia leve (serve para todas as lojas) e uma
- * miniatura (listas e celular): assim cabem mais de mil produtos no espaço grátis do banco. */
+/* The3dig ERP — fotos e vídeos dos produtos.
+ * No ERP entra uma cópia leve (serve para todas as lojas) e uma miniatura (listas e celular): assim cabem
+ * mais de mil produtos no espaço grátis do banco. A foto que a pessoa tirou entra maior, porque é dela
+ * que saem as do anúncio; depois pode virar leve também.
+ *
+ * Cada arquivo tem um papel (kind), e é ele que evita refazer o que já está pronto:
+ *   selecionadas  vale para o anúncio, em todas as lojas
+ *   anuncios      chegou e ninguém conferiu
+ *   originais     a pessoa tirou
+ *   videos        vídeo do anúncio
+ *   guardadas     repetida ou com erro: não vai para loja nenhuma */
 (function () {
   'use strict';
 
   const BUCKET = 'product-media';
   const BIG = 1200;   // lado maior da cópia leve, em pixels
+  const RAW = 2400;   // lado maior da foto que a pessoa tirou
   const SMALL = 320;  // lado maior da miniatura
   const HEAVY = 400 * 1024;
+  const VIDEO_MAX = 20 * 1024 * 1024;
   const SPACE = 1024 * 1024 * 1024; // grátis no Supabase
 
   const Store = () => window.ERP.Store;
   const Sync = () => window.ERP.SupabaseSync;
 
-  /* As duas cópias só diferem no final do nome: …-g.jpg (grande) e …-p.jpg (pequena). */
-  const small = (address) => String(address || '').replace(/-g\.jpg(?=$|\?)/, '-p.jpg');
+  /* As cópias só diferem no final do nome: …-g.jpg (leve) ou …-o.jpg (tirada pela pessoa) e …-p.jpg (pequena). */
+  const small = (address) => String(address || '').replace(/-[go]\.jpg(?=$|\?)/, '-p.jpg');
 
-  const isImage = (item) => /^image\//.test(item.mime || '') || /\.(jpe?g|png|webp|gif)(\?|$)/i.test(item.url || '');
   const isVideo = (item) => item.kind === 'videos' || /^video\//.test(item.mime || '');
+  const isImage = (item) => !isVideo(item) && (/^image\//.test(item.mime || '') || /\.(jpe?g|png|webp|gif)(\?|$)/i.test(item.url || ''));
+
+  /** Papel do arquivo: ready (vale), waiting (conferir), originals, kept (guardada), video. */
+  function roleOf(item) {
+    if (item.kind === 'guardadas') return 'kept';
+    if (isVideo(item)) return 'video';
+    return { selecionadas: 'ready', originais: 'originals' }[item.kind] || 'waiting';
+  }
   /** Foto antiga, que subiu do tamanho original. */
   const isHeavy = (item) => isImage(item) && !/-g\.jpg$/.test(item.storagePath || '') && (item.size == null || item.size > HEAVY);
 
@@ -59,13 +76,13 @@
     return Array.from(new Uint8Array(digest).slice(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  /** Foto de qualquer tamanho → cópia leve + miniatura. */
-  async function prepare(blob) {
+  /** Foto de qualquer tamanho → cópia + miniatura. raw: guarda grande, para dar para trabalhar em cima dela. */
+  async function prepare(blob, raw) {
     const image = await decode(blob);
-    const big = draw(image, image.naturalWidth, image.naturalHeight, BIG);
+    const big = draw(image, image.naturalWidth, image.naturalHeight, raw ? RAW : BIG);
     const mini = draw(big, big.width, big.height, SMALL);
-    let bigBlob = await toJpeg(big, 0.84);
-    if (bigBlob.size > 260 * 1024) bigBlob = await toJpeg(big, 0.74);
+    let bigBlob = await toJpeg(big, raw ? 0.88 : 0.84);
+    if (!raw && bigBlob.size > 260 * 1024) bigBlob = await toJpeg(big, 0.74);
     return { hash: await fingerprint(blob), big: bigBlob, mini: await toJpeg(mini, 0.72), width: big.width, height: big.height };
   }
 
@@ -73,10 +90,33 @@
 
   const folder = (sku) => `produtos/${String(sku).trim().replace(/[^A-Za-z0-9._-]+/g, '_')}`;
 
-  /** Sobe as duas cópias e devolve o registro da foto (ainda não ligado ao produto). */
-  async function upload(sku, blob, name, extra) {
-    const ready = await prepare(blob);
-    const path = `${folder(sku)}/${ready.hash}-g.jpg`;
+  const VIDEO_TYPES = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+  const videoExt = (name) => (/\.(mp4|m4v|mov|webm)$/i.exec(name || '') || ['', ''])[1].toLowerCase();
+
+  /** Vídeo sobe como está. */
+  async function uploadVideo(sku, blob, name, extra) {
+    if (blob.size > VIDEO_MAX) throw new Error('Vídeo com mais de 20 MB não cabe. Mande uma versão menor.');
+    const ext = videoExt(name) || 'mp4';
+    const path = `${folder(sku)}/videos/${await fingerprint(blob)}.${ext}`;
+    const mime = VIDEO_TYPES[ext];
+    return {
+      url: await Sync().uploadFile(BUCKET, path, new Blob([blob], { type: mime })),
+      mime,
+      size: blob.size,
+      filename: String(name || `video.${ext}`).slice(0, 120),
+      source: blob.size,
+      storagePath: path,
+      ...(extra || {}),
+      kind: 'videos'
+    };
+  }
+
+  /** Sobe as duas cópias e devolve o registro da foto (ainda não ligado ao produto). light: leve mesmo se for a original. */
+  async function upload(sku, blob, name, extra, light) {
+    if (videoExt(name) || /^video\//.test(blob.type || '')) return uploadVideo(sku, blob, name, extra);
+    const raw = !light && Boolean(extra && extra.kind === 'originais');
+    const ready = await prepare(blob, raw);
+    const path = `${folder(sku)}/${ready.hash}-${raw ? 'o' : 'g'}.jpg`;
     const [address] = await Promise.all([
       Sync().uploadFile(BUCKET, path, ready.big),
       Sync().uploadFile(BUCKET, small(path), ready.mini)
@@ -104,16 +144,22 @@
     if (product && result && result.photo_url && product.photoUrl !== result.photo_url) {
       Store().setProductSheet(product.id, { photoUrl: result.photo_url });
     }
+    changed();
     return result;
   }
 
-  /** Produto + arquivos escolhidos → fotos no ERP. onStep(prontas, total). */
-  async function add(product, files, onStep) {
+  /** A tela Controle conta as fotos: avisa que a conta mudou. */
+  function changed() {
+    if (window.ERP.Control) window.ERP.Control.outdated();
+  }
+
+  /** Produto + arquivos escolhidos → fotos no ERP, com o papel dito. onStep(prontas, total). */
+  async function add(product, files, kind, onStep) {
     const items = [];
     const failed = [];
     for (const file of files) {
       try {
-        items.push(await upload(product.sku, file, file.name));
+        items.push(await upload(product.sku, file, file.name, { kind }));
       } catch (error) {
         failed.push(`${file.name}: ${error.message}`);
       }
@@ -140,6 +186,17 @@
       body: JSON.stringify({ media, photo_url: cover || null })
     });
     Store().setProductSheet(product.id, { photoUrl: cover || '' });
+    changed();
+  }
+
+  /** A capa continua se ainda vale para o anúncio. Senão, a primeira que vale; sem nenhuma, a que a pessoa tirou. */
+  function coverOf(media, current) {
+    const order = { ready: 0, waiting: 1, originals: 2, kept: 3 };
+    const images = media.filter(isImage);
+    const now = images.find((item) => item.url === current);
+    if (now && order[roleOf(now)] < 2) return current;
+    const best = images.slice().sort((a, b) => order[roleOf(a)] - order[roleOf(b)])[0];
+    return best ? best.url : '';
   }
 
   async function setCover(product, item) {
@@ -148,12 +205,18 @@
     await saveMedia(product, [item, ...rest], item.url);
   }
 
-  /** Tira a foto do produto e apaga as cópias do banco (a original continua no Drive). */
+  /** Muda o papel de uma foto ou vídeo: "vale para o anúncio", "guardada"… */
+  async function setKind(product, item, kind) {
+    const { media, photoUrl } = await load(product.id);
+    const next = media.map((other) => (other.url === item.url ? { ...other, kind } : other));
+    await saveMedia(product, next, coverOf(next, photoUrl));
+  }
+
+  /** Tira a foto do produto e apaga as cópias do banco. */
   async function remove(product, item) {
     const { media, photoUrl } = await load(product.id);
     const rest = media.filter((other) => other.url !== item.url);
-    const next = rest.find((other) => isImage(other) && other.kind !== 'originais') || rest.find(isImage);
-    await saveMedia(product, rest, photoUrl === item.url ? (next && next.url) : photoUrl);
+    await saveMedia(product, rest, coverOf(rest, photoUrl));
     if (item.storagePath) await erase([item.storagePath]);
   }
 
@@ -177,14 +240,18 @@
     return { ...result, limit: SPACE };
   }
 
-  /** Troca as fotos pesadas do produto por cópias leves, na mesma ordem. Devolve os bytes liberados. */
+  /**
+   * Troca as fotos pesadas do produto por cópias leves, na mesma ordem. Devolve os bytes liberados.
+   * A que a pessoa tirou só fica leve depois que o produto tem foto pronta: antes disso ainda vai ser usada.
+   */
   async function lighten(product, onStep) {
     const before = await load(product.id);
+    const done = before.media.some((item) => roleOf(item) === 'ready');
     const swapped = new Map();
-    for (const item of before.media.filter(isHeavy)) {
+    for (const item of before.media.filter((one) => isHeavy(one) && (done || roleOf(one) !== 'originals'))) {
       const response = await fetch(item.url);
       if (!response.ok) continue;
-      const light = await upload(product.sku, await response.blob(), item.filename, { kind: item.kind });
+      const light = await upload(product.sku, await response.blob(), item.filename, { kind: item.kind }, true);
       if (item.drivePath) light.drivePath = item.drivePath;
       swapped.set(item.url, { old: item, light });
       if (onStep) onStep();
@@ -202,6 +269,6 @@
 
   window.ERP = window.ERP || {};
   window.ERP.Photos = {
-    small, isImage, isVideo, isHeavy, prepare, upload, attach, add, load, setCover, remove, space, lighten
+    VIDEO_MAX, small, isImage, isVideo, isHeavy, roleOf, coverOf, prepare, upload, attach, add, load, setCover, setKind, remove, space, lighten
   };
 })();

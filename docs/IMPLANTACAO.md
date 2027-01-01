@@ -27,7 +27,9 @@ No **SQL Editor** do Supabase:
 2. Todo o conteúdo de `supabase/migrations/20261231000000_motor_de_estoque.sql`. Pode ser rodado
    mais de uma vez.
 3. Todo o conteúdo de `supabase/migrations/20261231200000_nao_mexer.sql`.
-4. Conferência: `supabase/tests/motor_de_estoque.sql` dentro de `begin; … rollback;`. Não dá erro e
+4. Todo o conteúdo de `supabase/migrations/20270101120000_controle.sql`. Rodou o motor de novo? Rode
+   este também, por último.
+5. Conferência: `supabase/tests/motor_de_estoque.sql` dentro de `begin; … rollback;`. Não dá erro e
    não grava nada.
 
 ## 3. Servidor das lojas

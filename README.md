@@ -2,7 +2,8 @@
 
 ERP de vendas, estoque, compras e lojas da The3dig: vendeu em uma loja, baixa em todas.
 
-**Módulos:** Painel com pendências · Vendas (expedição, lista de separação, devolução) ·
+**Módulos:** Painel com pendências · Controle (o que fazer e o que já está pronto) ·
+Vendas (expedição, lista de separação, devolução) ·
 Produtos & Estoque (histórico, kits, fotos, ficha) · Subida em lote (planilha + fotos) ·
 Compras (XML da NF-e, custo médio, reposição) · Clientes · Lojas · Anúncios ·
 Simulação de preço · Caixa · Relatórios · busca rápida com Ctrl+K.

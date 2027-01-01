@@ -487,3 +487,69 @@ begin
 
   raise notice 'não mexer: testes passaram';
 end $$;
+
+-- Controle (20270101120000_controle.sql): papel das fotos, capa e lista do que fazer.
+do $$
+declare
+  r record;
+  v_cover text;
+  v_user uuid;
+  v_far text;
+  v_id text;
+begin
+  perform set_config('request.jwt.claims', '{}', true); -- volta a ser o servidor
+  insert into public.products (id, sku, name, media) values
+    ('tsc_a', 'TSC-A', 'Controle teste', '[
+      {"url":"https://x/o1.jpg","kind":"originais","mime":"image/jpeg"},
+      {"url":"https://x/v1.mp4","kind":"anuncios","mime":"video/mp4"},
+      {"url":"https://x/g1.jpg","kind":"guardadas"},
+      {"url":"","kind":"selecionadas"}]'),
+    ('tsc_b', 'TSC-B', 'Sem foto', '{}');
+  select * into r from public.product_checklist() where sku = 'TSC-A';
+  assert (r.ready, r.waiting, r.kept, r.originals, r.videos) = (0, 0, 1, 1, 1), 'conta cada papel; vídeo marcado como foto conta como vídeo; sem endereço não conta';
+  select * into r from public.product_checklist() where sku = 'TSC-B';
+  assert (r.ready, r.waiting, r.kept, r.originals, r.videos) = (0, 0, 0, 0, 0), 'produto sem nada aparece zerado';
+
+  v_cover := public.add_product_media('tsc-a', '[{"url":"https://x/o2.jpg","kind":"originais"}]') ->> 'photo_url';
+  assert v_cover = 'https://x/o1.jpg', 'sem foto de anúncio, a capa é a que a pessoa tirou';
+  v_cover := public.add_product_media('TSC-A', '[{"url":"https://x/a1.jpg","kind":"anuncios"},{"url":"https://x/s1.jpg","kind":"selecionadas"}]') ->> 'photo_url';
+  assert v_cover = 'https://x/s1.jpg', 'chegou a foto pronta: ela vira a capa';
+  v_cover := public.add_product_media('TSC-A', '[{"url":"https://x/s2.jpg","kind":"selecionadas"}]') ->> 'photo_url';
+  assert v_cover = 'https://x/s1.jpg', 'a capa que já vale não troca sozinha';
+  select * into r from public.product_checklist() where sku = 'TSC-A';
+  assert (r.ready, r.waiting, r.originals) = (2, 1, 2), 'contagem depois de chegar mais foto';
+
+  insert into public.tasks (title, status) values ('  Ligar loja  ', 'feito') returning id into v_id;
+  assert (select done_at is not null and who = 'claude' from public.tasks where id = v_id), 'feito ganha data';
+  update public.tasks set status = 'falta' where id = v_id;
+  assert (select done_at is null from public.tasks where id = v_id), 'reabriu: perde a data';
+  begin
+    insert into public.tasks (title) values ('   ');
+    assert false, 'tarefa sem texto deveria ser recusada';
+  exception when check_violation then null;
+  end;
+
+  select user_id into v_user from public.erp_members limit 1;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  update public.tasks set status = 'fazendo' where id = v_id;
+  insert into public.tasks (title, who) values ('Tirar foto', 'voce');
+  assert (select count(*) from public.tasks) >= 2, 'membro lê e escreve';
+  assert exists (select 1 from public.product_checklist() where sku = 'TSC-A'), 'e vê o controle dos produtos';
+  reset role;
+  assert (select status from public.tasks where id = v_id) = 'fazendo', 'mudança do membro gravada';
+
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  assert (select count(*) from public.tasks) = 0, 'quem não é do ERP não vê as tarefas';
+  assert not exists (select 1 from public.product_checklist()), 'nem o controle dos produtos';
+  begin
+    insert into public.tasks (title) values ('Invasor');
+    v_far := 'passou';
+  exception when others then v_far := 'barrado';
+  end;
+  reset role;
+  assert v_far = 'barrado', 'nem escreve';
+
+  raise notice 'controle: testes passaram';
+end $$;

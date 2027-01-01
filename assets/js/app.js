@@ -6,9 +6,10 @@
 
   const { Store, MARKETPLACES, SALES_CHANNELS, utils, Toast, Sound, Importer, Dialog, Thumb, SupabaseSync, Integrations, Alerts, Bulk } = window.ERP;
 
-  const VIEWS = ['dashboard', 'sales', 'products', 'bulk', 'listings', 'purchases', 'customers', 'marketplaces', 'simulation', 'cash', 'reports'];
+  const VIEWS = ['dashboard', 'control', 'sales', 'products', 'bulk', 'listings', 'purchases', 'customers', 'marketplaces', 'simulation', 'cash', 'reports'];
   const HASH_BY_VIEW = {
     dashboard: '#painel',
+    control: '#controle',
     products: '#produtos',
     listings: '#anuncios',
     marketplaces: '#marketplaces',
@@ -23,6 +24,8 @@
   const VIEW_BY_HASH = {
     painel: 'dashboard',
     dashboard: 'dashboard',
+    controle: 'control',
+    tarefas: 'control',
     produtos: 'products',
     products: 'products',
     estoque: 'products',
@@ -389,8 +392,10 @@
       onResult: handleSyncResult,
       onSaving: () => setSyncChip('saving'),
       onListings: () => Integrations.listingsChanged(),
+      onTasks: () => window.ERP.Control.changed(),
       onReload: renderAll
     });
+    window.ERP.Control.refresh();
     Integrations.start(renderAll)
       .then(() => Alerts.start())
       .then(renderAlertStrip, (error) => console.error('Avisos:', error));
@@ -533,7 +538,7 @@
         item.removeAttribute('aria-current');
       }
     });
-    if (stale.has(next)) renderView(next);
+    if (stale.has(next) || next === 'control') renderView(next); // o Controle confere o banco cada vez que aparece
 
     const hash = HASH_BY_VIEW[next];
     // Não apagar tokens de convite/recuperação antes do Supabase lê-los.
@@ -1030,7 +1035,7 @@
   const stale = new Set();
   function renderView(view) {
     stale.delete(view);
-    const module = { sales: 'Sales', listings: 'Listings', reports: 'Reports', purchases: 'Purchases', customers: 'Customers', bulk: 'Bulk' }[view];
+    const module = { control: 'Control', sales: 'Sales', listings: 'Listings', reports: 'Reports', purchases: 'Purchases', customers: 'Customers', bulk: 'Bulk' }[view];
     const own = {
       dashboard: renderDashboard, products: renderProducts, marketplaces: renderMarketplaces, simulation: refreshSimFees, cash: renderCash
     }[view];

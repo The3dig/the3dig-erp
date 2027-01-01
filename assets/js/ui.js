@@ -203,7 +203,7 @@
   function Thumb(product, size) {
     // A miniatura tem o mesmo endereço da foto, com outro final (ver photos.js).
     const photo = product.photoUrl
-      ? `<img src="${utils.escapeHtml(product.photoUrl.replace(/-g\.jpg(?=$|\?)/, '-p.jpg'))}" alt="" loading="lazy" decoding="async" crossorigin="anonymous" onerror="this.remove()">`
+      ? `<img src="${utils.escapeHtml(product.photoUrl.replace(/-[go]\.jpg(?=$|\?)/, '-p.jpg'))}" alt="" loading="lazy" decoding="async" crossorigin="anonymous" onerror="this.remove()">`
       : '';
     return `<span class="prod-avatar ${size || ''}" style="--h:${utils.hue(product.name)}">${utils.escapeHtml(utils.initials(product.name))}${photo}</span>`;
   }

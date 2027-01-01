@@ -37,6 +37,7 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 | `supabase/functions/lojas/avisos.js` | Aviso de venda no celular, sem serviço pago |
 | `supabase/migrations/20261231000000_motor_de_estoque.sql` | O motor: quem baixa, devolve e calcula é o banco |
 | `supabase/migrations/20261231200000_nao_mexer.sql` | O cadeado dos anúncios que vendem bem |
+| `supabase/migrations/20270101120000_controle.sql` | O papel de cada foto, a capa e a lista do que fazer |
 
 Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`.
 
