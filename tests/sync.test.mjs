@@ -150,3 +150,25 @@ test('banco sem as tabelas novas (migração antiga) não trava a sincronizaçã
   await Sync.pullAll();
   assert.equal(Store.state.products.length, 1);
 });
+
+test('aviso das lojas: chega pelo tempo real e, sem ele, junto com a leitura de sempre', async () => {
+  const sb = fakeSupabase();
+  const { window, load } = makeBrowser({ fetch: sb.fetch });
+  const timers = [];
+  const heard = new Map();
+  const channel = { on: (_, { table }, handler) => { heard.set(table, handler); return channel; }, subscribe: () => {} };
+  Object.assign(window, { setInterval: () => 0, addEventListener: () => {}, setTimeout: (work) => timers.push(work) });
+  window.ERP.Auth.client = { channel: () => channel };
+  load('assets/js/supabase-sync.js');
+  const { Store, SupabaseSync } = window.ERP;
+  Store.load();
+  Store.clearDemoData();
+  let warned = 0;
+  await SupabaseSync.start({ onWarnings: () => { warned += 1; } });
+  assert.equal(warned, 1);
+  await SupabaseSync.refresh(['products']);
+  assert.equal(warned, 1, 'leitura de uma tabela só não traz aviso');
+  const waiting = timers.length;
+  heard.get('store_warnings')({});
+  assert.deepEqual([warned, timers.length], [2, waiting], 'e o aviso não faz reler o resto');
+});

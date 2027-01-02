@@ -129,12 +129,12 @@ test('vale a pena comprar: lucro por canal e % sobre o custo pago', () => {
   const Store = freshStore();
   Store.applyRemoteMarketplaces([
     { id: 'mercadolivre', commission_pct: 12.5, fixed_fee: 6.85 },
-    { id: 'shopee', commission_pct: 20, fixed_fee: 4.5 },
+    { id: 'shopee', commission_pct: 20, fixed_fee: 4.99 },
     { id: 'tiktok', commission_pct: 16, fixed_fee: 4 }
   ]);
   const by = Object.fromEntries(Store.compareChannels({ cost: 4.99, price: 15 }).map((r) => [r.channelId, r]));
-  assert.equal(by.shopee.profit, 2.51);
-  assert.equal(by.shopee.costPct, 50.3);
+  assert.equal(by.shopee.profit, 2.02);
+  assert.equal(by.shopee.costPct, 40.48);
   assert.equal(by.shopee.verdict, 'low', 'menos de R$ 3 por venda é lucro baixo');
   assert.equal(by.tiktok.profit, 3.61);
   assert.equal(by.tiktok.verdict, 'good');
@@ -162,7 +162,8 @@ test('taxa da loja acompanha o preço; venda direta não tem taxa', () => {
   const Store = freshStore();
   assert.equal(Store.feeAmount('mercadolivre', 29.9), 10.59);
   assert.equal(Store.feeAmount('amazon', 14.9), 4.24);
-  assert.equal(Store.feeAmount('magalu', 23.9), 9.78);
+  assert.equal(Store.feeAmount('magalu', 23.9), 7.87);
+  assert.equal(Store.feeAmount('shopee', 29.9), 10.97);
   assert.equal(Store.feeAmount('shopee', 85), 27.9);
   assert.equal(Store.feeAmount('whatsapp', 50), 0);
   assert.equal(Store.feeAmount('mercadolivre', 0), 0);
