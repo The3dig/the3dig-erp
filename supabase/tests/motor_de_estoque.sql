@@ -655,3 +655,53 @@ begin
 
   raise notice 'marcas: testes passaram';
 end $$;
+
+-- Vigia (20270102000000_vigia.sql): o que as lojas estão pedindo. A pessoa só consegue dizer "já vi".
+do $$
+declare
+  v_user uuid;
+  v_done text := '';
+begin
+  perform set_config('request.jwt.claims', '{}', true); -- volta a ser o servidor
+  insert into public.store_warnings (id, channel, kind, title, until, link) values
+    ('shopee:teste:1', 'shopee', 'anuncio', 'Anúncio parado', now() + interval '1 day', 'https://seller.shopee.com.br/');
+  begin
+    insert into public.store_warnings (id, channel, kind, title, link) values ('shopee:teste:2', 'shopee', 'anuncio', 'Anúncio parado', 'javascript:alert(1)');
+    assert false, 'endereço que não é https deveria ser recusado';
+  exception when check_violation then null;
+  end;
+
+  select user_id into v_user from public.erp_members limit 1;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  update public.store_warnings set seen_at = now() where id = 'shopee:teste:1';
+  assert (select seen_at is not null from public.store_warnings where id = 'shopee:teste:1'), 'membro lê e diz "já vi"';
+  begin
+    update public.store_warnings set title = 'outro' where id = 'shopee:teste:1';
+    v_done := v_done || 'mudar ';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.store_warnings (id, channel, kind, title) values ('shopee:teste:3', 'shopee', 'anuncio', 'Anúncio parado');
+    v_done := v_done || 'criar ';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.store_warnings where id = 'shopee:teste:1';
+    v_done := v_done || 'apagar';
+  exception when insufficient_privilege then null;
+  end;
+  reset role;
+  assert v_done = '', 'o resto é só do servidor, mas o membro conseguiu ' || v_done;
+
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  assert (select count(*) from public.store_warnings) = 0, 'quem não é do ERP não vê os avisos';
+  update public.store_warnings set seen_at = null where id = 'shopee:teste:1';
+  reset role;
+  assert (select seen_at is not null from public.store_warnings where id = 'shopee:teste:1'), 'nem mexe neles';
+
+  perform set_config('request.jwt.claims', '{}', true);
+  delete from public.store_warnings where id = 'shopee:teste:1';
+  raise notice 'vigia: testes passaram';
+end $$;
