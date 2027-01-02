@@ -138,7 +138,7 @@
 
   // Valores iniciais de referência (jan/2027). O lojista deve ajustar para o contrato real
   // de cada canal na aba Marketplaces.
-  // Mercado Livre: média real cobrada nos anúncios da loja (12,5% + R$ 6,85 abaixo de R$ 79).
+  // Mercado Livre: média real cobrada nos anúncios da loja (12,5% + R$ 6,85 de R$ 19 até R$ 78,99).
   // Shopee (CNPJ): 20% + R$ 4,99 por item até R$ 79,99 (R$ 4,50 da tarifa + R$ 0,49 da Devolução Fácil).
   // TikTok Shop: 10% de comissão + 6% do programa de frete = 16%, mais R$ 4 por item abaixo de R$ 50.
   // Amazon (plano individual): 15% + R$ 2 por item.
@@ -152,9 +152,13 @@
     tiktok: { commissionPct: 16, fixedFee: 4 }
   };
 
-  // Faixas em que o canal cobra diferente conforme o preço. Abaixo da primeira faixa
-  // valem a comissão e a tarifa configuradas na aba Marketplaces.
+  // Faixas em que o canal cobra diferente conforme o preço: "from" vale a partir dele e "below", abaixo dele.
+  // Fora das faixas valem a comissão e a tarifa configuradas na aba Lojas.
   const FEE_TIERS = {
+    // Medido em 01/01/2027 na tela de publicar do Mercado Livre, com a conta da loja. Abaixo de R$ 19 o frete que
+    // o vendedor paga é 31,5% do preço (17,90 → 5,65; 18,90 → 5,95) e não um valor fixo (19,00 e 19,90 → 6,95).
+    // Com a comissão, de 11,5% a 12% conforme a categoria, dá cerca de 43,5%.
+    mercadolivre: [{ below: 19, commissionPct: 43.5, fixedFee: 0 }],
     shopee: [
       { from: 80, commissionPct: 14, fixedFee: 16 },
       { from: 100, commissionPct: 14, fixedFee: 20 },
@@ -676,9 +680,33 @@
     const value = Math.max(0, Number(price) || 0);
     let fees = { commissionPct: base.commissionPct, fixedFee: base.fixedFee };
     (FEE_TIERS[base.id] || []).forEach((tier) => {
-      if (value >= tier.from) fees = { commissionPct: tier.commissionPct, fixedFee: tier.fixedFee };
+      if (tier.below ? value < tier.below : value >= tier.from) fees = { commissionPct: tier.commissionPct, fixedFee: tier.fixedFee };
     });
     return { id: base.id, ...fees };
+  }
+
+  /**
+   * A taxa dos produtos baratos em palavras, para a tela. Vazio na loja que não tem essa faixa
+   * e, quando vem o preço, também se ele está fora dela.
+   */
+  function cheapFeeText(channelId, price) {
+    const tier = (FEE_TIERS[channelId] || []).find((item) => item.below && !(price >= item.below));
+    return tier ? `Abaixo de R$ ${utils.formatNumber(tier.below)}, comissão e frete juntos dão cerca de ${utils.formatNumber(tier.commissionPct)}% do preço` : '';
+  }
+
+  /**
+   * O menor preço que, paga a taxa da loja, deixa este valor (o custo, ou o custo mais o lucro desejado).
+   * A taxa muda com a faixa: o preço achado precisa cair dentro da faixa usada na conta dele.
+   */
+  function priceToKeep(channelId, amount) {
+    const { id } = feeConfig(channelId);
+    const edges = [0, ...(FEE_TIERS[id] || []).map((tier) => tier.below || tier.from), Infinity];
+    const prices = edges.slice(0, -1).map((edge, i) => {
+      const { commissionPct, fixedFee } = feesForPrice(id, edge);
+      const price = Math.max(edge, utils.round2((amount + fixedFee) / (1 - commissionPct / 100)));
+      return price < edges[i + 1] ? price : Infinity;
+    });
+    return Math.min(...prices);
   }
 
   /** Quanto a loja cobra, em reais, para vender por este preço (venda direta não tem taxa). */
@@ -724,6 +752,7 @@
     if (channelId !== 'whatsapp') {
       const tiered = feesForPrice(channelId, price);
       fees = { commissionPct: tiered.commissionPct, fixedFee: tiered.fixedFee };
+      note = cheapFeeText(channelId, price);
       if (channelId === 'mercadolivre' && price >= ML_FREE_SHIPPING_FROM) {
         note = 'Frete pago por você nesse preço: confira no app';
       }
@@ -1820,9 +1849,15 @@
 
     channelEntriesFor,
 
+    feesForPrice,
+
     feeAmount,
 
-    /** Refaz a taxa de todos os produtos de uma loja (mudou a comissão). Devolve quantos mudaram. */
+    cheapFeeText,
+
+    priceToKeep,
+
+    /** Refaz a taxa de todos os produtos de uma loja (mudou a comissão ou a faixa). Devolve quantos mudaram. */
     recalcFees(channelId) {
       let changed = 0;
       state.products.forEach((product) => {
