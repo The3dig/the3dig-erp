@@ -136,17 +136,18 @@
     }
   ];
 
-  // Valores iniciais de referência (dez/2026). O lojista deve ajustar para o contrato real
+  // Valores iniciais de referência (jan/2027). O lojista deve ajustar para o contrato real
   // de cada canal na aba Marketplaces.
   // Mercado Livre: média real cobrada nos anúncios da loja (12,5% + R$ 6,85 abaixo de R$ 79).
-  // Shopee (CNPJ): 20% + R$ 4,50 por item até R$ 79,99.
+  // Shopee (CNPJ): 20% + R$ 4,99 por item até R$ 79,99 (R$ 4,50 da tarifa + R$ 0,49 da Devolução Fácil).
   // TikTok Shop: 10% de comissão + 6% do programa de frete = 16%, mais R$ 4 por item abaixo de R$ 50.
-  // Amazon (plano individual): 15% + R$ 2 por item. Magalu: 20% + R$ 5 por item (planilha da loja).
+  // Amazon (plano individual): 15% + R$ 2 por item.
+  // Magalu: 9,9% + R$ 5,50 por item, só enquanto a loja é nova; no fim de março de 2027 a comissão vai a cerca de 18%.
   const DEFAULT_FEES = {
     mercadolivre: { commissionPct: 12.5, fixedFee: 6.85 },
-    shopee: { commissionPct: 20, fixedFee: 4.5 },
+    shopee: { commissionPct: 20, fixedFee: 4.99 },
     amazon: { commissionPct: 15, fixedFee: 2 },
-    magalu: { commissionPct: 20, fixedFee: 5 },
+    magalu: { commissionPct: 9.9, fixedFee: 5.5 },
     shein: { commissionPct: 16, fixedFee: 0 },
     tiktok: { commissionPct: 16, fixedFee: 4 }
   };
