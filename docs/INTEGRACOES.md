@@ -15,6 +15,11 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 - **Vendeu sem ter**: aviso vermelho no ERP e no celular.
 - **Autorização vencida**: aviso no celular e o botão **Conectar de novo**. As vendas do período sem
   acesso entram, e baixam o estoque, assim que a loja volta.
+- **Tem coisa com hora para resolver**: aparece em **Atenção**, no alto do Painel, e toca no celular uma
+  vez só. Em qualquer loja: pedido que precisa sair hoje, anúncio parado com mercadoria na prateleira e loja
+  que o ERP não consegue ler há mais de uma hora. No Mercado Livre, também: pergunta sem resposta, mensagem
+  de cliente, reclamação aberta, anúncio que ele vai pausar por causa do catálogo e anúncio que ele mesmo
+  pausou. Resolvido o problema, o aviso some sozinho; **Já vi** esconde antes disso.
 - **Aviso perdido**: de minuto em minuto o banco acorda o servidor; os pedidos são buscados a cada
   poucos minutos, e anúncios e pedidos em aberto são conferidos de hora em hora.
 
@@ -38,13 +43,16 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 | `supabase/functions/lojas/mercadolivre.js`, `shopee.js`, `magalu.js` | Cada um só traduz o jeito da sua loja |
 | `supabase/functions/lojas/base.js` | O que as lojas usam em comum (assinatura, divisão da taxa, recusas) |
 | `supabase/functions/lojas/avisos.js` | Aviso de venda no celular, sem serviço pago |
+| `supabase/functions/lojas/vigia.js` | O que precisa da pessoa: compara com o que já foi avisado e toca o celular uma vez só |
 | `supabase/migrations/20261231000000_motor_de_estoque.sql` | O motor: quem baixa, devolve e calcula é o banco |
 | `supabase/migrations/20261231200000_nao_mexer.sql` | O cadeado dos anúncios que vendem bem |
 | `supabase/migrations/20270101120000_controle.sql` | O papel de cada foto, a capa e a lista do que fazer |
 | `supabase/migrations/20270101200000_taxa_certa.sql` | A taxa da venda: a cadastrada até a loja dizer a real |
 | `supabase/migrations/20270101230000_marcas.sql` | Em quais lojas o anúncio de cada produto já está perfeito |
+| `supabase/migrations/20270102000000_vigia.sql` | Os avisos das lojas; a pessoa só consegue marcar "já vi" |
 
-Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`.
+Loja nova = um arquivo novo com as mesmas funções de `mercadolivre.js`, registrado em `STORES`. A função
+`watch` (o que a loja pede à pessoa) é opcional.
 
 ## Publicar o servidor
 
@@ -88,7 +96,8 @@ No aplicativo (developers.mercadolivre.com.br → Minhas aplicações):
 - Retorno: `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-auth`
 - Avisos: `https://rwjheemokriawyxzkinj.supabase.co/functions/v1/ml-webhook`, tópicos
   *orders_v2*, *items* e *shipments*
-- Permissões: leitura, escrita e acesso offline
+- Permissões: leitura, escrita e acesso offline. Para o ERP ver perguntas, mensagens e reclamações, também
+  **Comunicação pré e pós-venda**
 
 ### Shopee — código pronto, falta a aprovação da Shopee
 
@@ -159,4 +168,5 @@ from public.integration_log order by created_at desc limit 50;
 | "A autorização venceu" | Lojas → Conectar de novo |
 | "Quantidade errada" em um anúncio | Anúncios → Tentar de novo; o motivo da recusa aparece na linha |
 | "Falta dizer o produto" em uma venda | Vendas → Qual produto é? |
+| "Falta permissão no aplicativo da loja para ver…" (só no registro acima) | Ligue a permissão no aplicativo da loja. Se a linha voltar no dia seguinte, conecte a loja de novo. O resto continua funcionando |
 | Nada chega há horas | O projeto grátis do Supabase dorme após 1 semana sem uso: abra o painel e reative |
