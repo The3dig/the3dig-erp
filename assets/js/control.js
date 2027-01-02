@@ -11,7 +11,7 @@
   const FRESH = 60000; // a tela aberta confere de novo depois disto
   const NOTHING = { ready: 0, waiting: 0, kept: 0, originals: 0, videos: 0 };
 
-  const view = { store: null, filter: null, query: '', limit: PAGE, showDone: false }; // store: loja aberta (null = fotos e vídeos)
+  const view = { store: null, filter: null, query: '', limit: PAGE, showDone: false, allPhotos: false }; // store: loja aberta (null = fotos e vídeos)
   const sending = new Map(); // produto → andamento do envio das fotos
   let counts = null;  // código → quantas fotos de cada papel (null = ainda não li)
   let tasks = [];
@@ -62,6 +62,20 @@
       .sort((a, b) => (b.product.stock > 0) - (a.product.stock > 0) || a.product.name.localeCompare(b.product.name, 'pt-BR'));
   }
 
+  /** Pedido de foto: é uma tarefa com o código do produto no id ("foto-FER-MAC-001"). Tem lista própria, com o botão de mandar. */
+  const PHOTO_TASK = /^foto-(.+)$/;
+  const FIRST_PHOTOS = 3;
+  const isPhotoTask = (task) => PHOTO_TASK.test(task.id) && task.status !== 'feito';
+  const wasSent = (task) => task.status === 'fazendo';
+
+  /** Fotos que a pessoa vai tirar, na ordem combinada. As que ela já mandou vão para o fim. */
+  function photoList(list) {
+    return list.filter(isPhotoTask)
+      .map((task) => ({ task, product: Store.findBySku(PHOTO_TASK.exec(task.id)[1]) }))
+      .filter((item) => item.product)
+      .sort((a, b) => wasSent(a.task) - wasSent(b.task) || a.task.position - b.task.position);
+  }
+
   const GROUPS = [
     { id: 'agora', label: 'Agora', has: (task) => task.status === 'fazendo' },
     { id: 'voce', label: 'Esperando você', has: (task) => task.status === 'falta' && task.who === 'voce' },
@@ -69,9 +83,9 @@
     { id: 'feito', label: 'Feito', has: (task) => task.status === 'feito' }
   ];
 
-  /** Tarefas separadas por momento. As feitas vêm da mais nova para a mais antiga. */
+  /** Tarefas separadas por momento, sem os pedidos de foto. As feitas vêm da mais nova para a mais antiga. */
   function groupTasks(list) {
-    const ordered = list.slice().sort((a, b) => a.position - b.position || String(a.created_at).localeCompare(String(b.created_at)));
+    const ordered = list.filter((task) => !isPhotoTask(task)).sort((a, b) => a.position - b.position || String(a.created_at).localeCompare(String(b.created_at)));
     const out = Object.fromEntries(GROUPS.map((group) => [group.id, ordered.filter(group.has)]));
     out.feito.sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
     return out;
@@ -236,6 +250,32 @@
       </section>`;
   }
 
+  /** Uma foto por vez, com o botão do lado do pedido: é a primeira coisa da tela, feita para o celular. */
+  function photosHtml() {
+    const items = photoList(tasks);
+    if (!items.length) return '';
+    const left = items.filter((item) => !wasSent(item.task)).length;
+    const shown = view.allPhotos ? items : items.slice(0, FIRST_PHOTOS);
+    return `
+      <section class="card control-photos">
+        <div class="bulk-top"><div><h2>Fotos para tirar</h2><p class="page-sub">Perto da janela, sem flash, com fundo branco e o produto em pé, inteiro. Mandou uma, aparece a próxima.</p></div>
+          ${pill(left ? ['amber', left === 1 ? 'Falta 1 produto' : `Faltam ${left} produtos`] : ['green', 'Recebi todas'])}</div>
+        <ul class="shoot-list">${shown.map(shootHtml).join('')}</ul>
+        ${items.length > FIRST_PHOTOS ? `<div class="more-row"><button type="button" class="btn btn-ghost" data-control-photos>${view.allPhotos ? 'Mostrar só as próximas' : `Ver a lista inteira (${items.length})`}</button></div>` : ''}
+      </section>`;
+  }
+
+  function shootHtml({ task, product }) {
+    const busy = sending.get(product.id);
+    const sent = wasSent(task);
+    return `
+      <li class="shoot-row">
+        ${Thumb(product)}
+        <div class="shoot-info"><strong>${esc(task.title)}</strong>${sent ? pill(['green', 'Já recebi']) : `<p>${esc(task.detail)}</p>`}</div>
+        <button type="button" class="btn ${sent ? 'btn-soft' : 'btn-primary'}" data-control-send="${esc(product.id)}" ${busy ? 'disabled' : ''}><svg class="icon"><use href="#i-image"/></svg>${esc(busy || (sent ? 'Mandar mais' : 'Mandar fotos'))}</button>
+      </li>`;
+  }
+
   const EMPTY = {
     tirar: ['Nenhuma foto esperando você', 'Todo produto ativo já tem pelo menos uma foto sua.'],
     fazer: ['Nada para fazer', 'Toda foto que você mandou já virou foto de anúncio.'],
@@ -288,7 +328,7 @@
         <div class="head-actions"><button type="button" class="btn btn-ghost" data-control-refresh><svg class="icon"><use href="#i-refresh"/></svg>Atualizar</button></div>
       </div>
       ${problem ? `<p class="form-error" role="alert">${esc(problem)}</p>` : ''}
-      ${counts ? window.ERP.Team.html(tasks) + tasksHtml() + storesHtml() + productsHtml() : (problem ? '' : '<p class="form-hint">Lendo o banco…</p>')}`;
+      ${counts ? photosHtml() + window.ERP.Team.html(tasks) + tasksHtml() + storesHtml() + productsHtml() : (problem ? '' : '<p class="form-hint">Lendo o banco…</p>')}`;
     if (html === drawn && body.firstChild) return;
     const focused = document.activeElement && document.activeElement.id === 'controlSearch';
     drawn = html;
@@ -350,6 +390,8 @@
       const result = await Photos.add(product, files, 'originais', (done, total) => step(`Subindo ${done} de ${total}…`));
       if (result.failed.length) Toast.warning('Nem todas subiram', result.failed.slice(0, 3).join(' · '), 10000);
       else Toast.success('Fotos recebidas', `${plural(result.added, 'foto', 'fotos')} de ${product.name}. Agora é só fazer as do anúncio.`, 7000);
+      const asked = photoList(tasks).find((item) => item.product.id === product.id && !wasSent(item.task));
+      if (result.added && asked) await save(asked.task, { status: 'fazendo' });
     } catch (error) {
       Toast.danger('As fotos não subiram', error.message, 9000);
     }
@@ -380,6 +422,9 @@
       sendTo = at('send');
       input.value = '';
       input.click();
+    } else if (at('photos') !== null) {
+      view.allPhotos = !view.allPhotos;
+      render();
     } else if (at('edit')) edit(byId(at('edit')));
     else if (at('new') !== null) edit(null);
     else if (at('refresh') !== null) refresh();
@@ -404,5 +449,5 @@
     if (product && files.length) sendPhotos(product, files);
   });
 
-  window.ERP.Control = { render, refresh, outdated, changed, waiting, photoState, missingIn, board, groupTasks };
+  window.ERP.Control = { render, refresh, outdated, changed, waiting, photoState, missingIn, board, photoList, groupTasks };
 })();
