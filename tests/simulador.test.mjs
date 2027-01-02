@@ -1,55 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeBrowser } from './helpers/browser.mjs';
+import { openApp } from './helpers/app.mjs';
 
-/** O que o teste não olha: aceita ser lido, chamado e mudado, e nunca responde nada. */
-const nothing = new Proxy(() => {}, {
-  get: (target, key) => {
-    if (key === 'then') return undefined;
-    if (key === Symbol.toPrimitive) return () => '';
-    if (key === Symbol.iterator) return () => [][Symbol.iterator]();
-    return nothing;
-  },
-  apply: () => nothing,
-  set: () => true
-});
-const orNothing = (known) => new Proxy(known, { get: (target, key) => (key in target ? target[key] : nothing) });
-
-/** O app.js de verdade numa página de mentira: dá para digitar nos campos, tocar nos botões e ler o que apareceu. */
-function page(before = () => {}) {
-  const nodes = new Map();
-  const node = (id) => {
-    if (!nodes.has(id)) {
-      const on = {};
-      nodes.set(id, orNothing({
-        id, tagName: 'INPUT', value: '', textContent: '', innerHTML: '', dataset: {},
-        addEventListener: (type, handler) => { on[type] = handler; },
-        fire: (type, target) => on[type]({ target })
-      }));
-    }
-    return nodes.get(id);
-  };
-  const clicks = [];
-  const document = orNothing({
-    querySelector: (selector) => node(selector.slice(1)), getElementById: node, querySelectorAll: () => [],
-    addEventListener: (type, handler) => { if (type === 'click') clicks.push(handler); }
-  });
-  const { window, load } = makeBrowser({ document });
-  before(window);
-  Object.assign(window, { addEventListener() {}, setInterval() {}, scrollTo() {} });
-  // Estes o app.js chama sem "window." na frente.
-  window.ERP.Store.load.constructor('extra', 'Object.assign(globalThis, extra)')({ location: window.location, history: { replaceState() {} }, navigator: {} });
-  window.ERP.Auth = null;
-  window.ERP.Alerts = { state: () => '' };
-  window.ERP = orNothing(window.ERP);
-  load('assets/js/app.js');
-  const button = (selector, dataset) => ({ closest: (asked) => (asked === selector ? { dataset } : null) });
+/** O simulador na página de mentira. */
+function page(before) {
+  const app = openApp(makeBrowser, ({ window }) => before && before(window));
+  const { node, button } = app;
   return {
-    window, node,
+    ...app,
     type: (id, value) => { node(id).value = value; node('simForm').fire('input', node(id)); },
-    store: (id) => node('simChannelBar').fire('click', button('[data-sim-channel]', { simChannel: id })),
-    search: () => node('simRivalsBar').fire('click', button('a[data-sim-search]', {})),
-    touch: (selector, dataset) => clicks.forEach((handler) => handler({ target: button(selector, dataset) })),
+    store: (id) => node('simChannelBar').fire('click', button('[data-sim-channel]', { dataset: { simChannel: id } })),
+    search: () => node('simRivalsBar').fire('click', button('a[data-sim-search]', { dataset: {} })),
     fees: () => [node('simCommission').value, node('simFixedFee').value],
     read: (...ids) => ids.map((id) => node(id).textContent.replace(/\s/g, ' '))
   };
@@ -109,8 +71,8 @@ test('lojas: o cartão e a janela do Mercado Livre contam a taxa dos baratos; os
   s.window.ERP.App.navigate('marketplaces');
   const cards = s.node('marketGrid').innerHTML.split('<article').slice(1);
   assert.deepEqual(cards.filter((card) => card.includes(WORDS)).map((card) => card.match(/<h3>(.*?)<\/h3>/)[1]), ['Mercado Livre']);
-  s.touch('[data-market-open]', { marketOpen: 'mercadolivre' });
+  s.touch('[data-market-open]', { dataset: { marketOpen: 'mercadolivre' } });
   assert.equal(s.node('marketCheapFee').textContent, WORDS);
-  s.touch('[data-market-open]', { marketOpen: 'shopee' });
+  s.touch('[data-market-open]', { dataset: { marketOpen: 'shopee' } });
   assert.equal(s.node('marketCheapFee').textContent, '');
 });
