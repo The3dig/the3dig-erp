@@ -30,7 +30,8 @@ No **SQL Editor** do Supabase:
 4. Todo o conteúdo de `supabase/migrations/20270101120000_controle.sql` e, depois, de
    `supabase/migrations/20270101200000_taxa_certa.sql`. Rodou o motor de novo? Rode estes dois também,
    por último.
-5. Todo o conteúdo de `supabase/migrations/20270101230000_marcas.sql`.
+5. Todo o conteúdo de `supabase/migrations/20270101230000_marcas.sql` e, depois, de
+   `supabase/migrations/20270102000000_vigia.sql`.
 6. Conferência: `supabase/tests/motor_de_estoque.sql` dentro de `begin; … rollback;`. Não dá erro e
    não grava nada.
 

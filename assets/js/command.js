@@ -51,6 +51,7 @@
     const box = $('#pendingStrip');
     if (!box || !Store.state) return;
     const items = pendingItems().filter((i) => i.count > 0);
+    const isCalm = !items.length && !window.ERP.Vigia.count(); // com aviso de loja aberto, não está tudo em dia
     box.innerHTML = items.length ? `
       <div class="pending-head"><h2>Pendências</h2><span class="muted small">o que precisa de você agora</span></div>
       <div class="pending-grid">
@@ -60,8 +61,8 @@
             <span>${esc(i.label[i.count === 1 ? 0 : 1])}<em>${esc(i.sub)}</em></span>
             <svg class="icon"><use href="#i-chevron"/></svg>
           </button>`).join('')}
-      </div>` : `
-      <div class="pending-ok"><svg class="icon"><use href="#i-check"/></svg><span><strong>Tudo em dia.</strong> Nenhum pedido a enviar, conta vencida ou produto para repor.</span></div>`;
+      </div>` : isCalm ? `
+      <div class="pending-ok"><svg class="icon"><use href="#i-check"/></svg><span><strong>Tudo em dia.</strong> Nenhum pedido a enviar, conta vencida ou produto para repor.</span></div>` : '';
   }
 
   /* ------------------------------ busca rápida ------------------------------ */

@@ -1,6 +1,6 @@
 /* The3dig ERP — aviso de venda no celular, mesmo com o ERP fechado (Web Push, sem serviço pago).
  * O texto vai cifrado para cada aparelho: nem o Google nem a Apple conseguem ler (RFC 8291). */
-import { base64url, ERP_URL } from './base.js';
+import { base64url, brasilia, ERP_URL } from './base.js';
 
 const P256 = { name: 'ECDH', namedCurve: 'P-256' };
 const SIGN = { name: 'ECDSA', namedCurve: 'P-256' };
@@ -38,13 +38,13 @@ export async function seal(message, device) {
 const money = (value) => Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const itemsText = (order) => order.items.map((item) => `${item.qty}× ${item.name}`).join(', ');
 
-export function saleMessage(store, { order, sale, unknown, short }) {
+/** `short`: vendeu sem ter; `gone`: esta venda levou a última peça. */
+export function saleMessage(store, { order, sale, unknown, short, gone = [] }) {
   const total = order.items.reduce((sum, item) => sum + item.unit_price * item.qty, 0);
-  const until = order.ship_by && new Date(order.ship_by).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
-  });
+  const until = order.ship_by && brasilia(order.ship_by, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const lines = [itemsText(order)];
   if (short.length) lines.push(`Sem estoque: ${short.join(', ')}. Compre para entregar ou cancele.`);
+  if (gone.length) lines.push(`Acabou: ${gone.join(', ')}. Compre mais para continuar vendendo.`);
   if (unknown.length) lines.push('Abra o ERP e diga qual é o produto.');
   if (until) lines.push(`Enviar até ${until}`);
   return { title: `Vendeu no ${store.name}: ${money(total)}`, body: lines.join('\n'), tag: sale, hash: '#vendas' };

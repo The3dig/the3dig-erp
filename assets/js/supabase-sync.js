@@ -802,7 +802,7 @@
       realtimeChannel = null;
     }
     realtimeChannel = sb.channel('the3dig-live');
-    [...Object.keys(TABLES), 'marketplace_listings', 'listing_marks', 'tasks'].forEach((table) => {
+    [...Object.keys(TABLES), 'marketplace_listings', 'listing_marks', 'tasks', 'store_warnings'].forEach((table) => {
       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
         if (typeof onChange === 'function') onChange(table, payload);
       });
@@ -846,7 +846,10 @@
   }
 
   function refresh(tables) {
-    if (!tables) lastFullRead = Date.now();
+    if (!tables) {
+      lastFullRead = Date.now();
+      if (handlers.onWarnings) handlers.onWarnings(); // sem tempo real, é assim que o aviso da loja chega
+    }
     return autoPull(tables).then(report);
   }
 
@@ -861,6 +864,10 @@
     }
     if (table === 'tasks') {
       if (handlers.onTasks) handlers.onTasks();
+      return;
+    }
+    if (table === 'store_warnings') {
+      if (handlers.onWarnings) handlers.onWarnings();
       return;
     }
     eventTables.add(table);
@@ -883,7 +890,8 @@
    * Liga a sincronização (depois do login).
    * onResult(resultado) depois de cada envio/leitura · onSaving() ao mudar algo ·
    * onListings() quando os anúncios das lojas mudam · onMarks() quando a marca de um anúncio muda ·
-   * onTasks() quando a lista do que fazer muda · onReload() quando outra aba gravou.
+   * onTasks() quando a lista do que fazer muda · onWarnings() quando pode ter aviso novo das lojas ·
+   * onReload() quando outra aba gravou.
    */
   function start(events) {
     handlers = events || {};

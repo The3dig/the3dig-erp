@@ -1,5 +1,5 @@
 /* The3dig ERP — Mercado Livre, traduzido para o ERP. */
-import { badKeys, byFives, cents, MINUTE, Recusa, revoked } from './base.js';
+import { badKeys, byFives, cents, dayOf, MINUTE, Recusa, revoked } from './base.js';
 
 const API = 'https://api.mercadolibre.com';
 const ID = 'mercadolivre';
@@ -181,6 +181,147 @@ async function withDetails(shop, order) {
   });
 }
 
+/* ----------------------------------- vigia ----------------------------------- */
+
+/**
+ * Leitura que só serve para avisar a pessoa. Não renova o acesso quando a loja recusa: aqui costuma ser
+ * permissão que falta no aplicativo (`denied`), e renovar a cada volta só gastaria a chave.
+ */
+async function peek(shop, path) {
+  const reply = await shop.http(...mercadolivre.sign({ shop, url: `${API}${path}`, request: {} }));
+  if (reply.ok) return reply.data || {};
+  throw Object.assign(refusal(reply), { denied: [401, 403, 404].includes(reply.status) });
+}
+
+/** Todas as páginas de uma busca. Lista pela metade daria por resolvido o que só não foi lido. */
+async function peekAll(shop, path, field) {
+  const rows = [];
+  for (let offset = 0; offset < 1000; offset += 50) {
+    const data = await peek(shop, `${path}&limit=50&offset=${offset}`);
+    const page = data[field] || [];
+    rows.push(...page);
+    if (!page.length || rows.length >= Number((data.paging || data).total || 0)) return rows;
+  }
+  throw new Recusa(502, 'Mercado Livre: a lista é grande demais para ler inteira.');
+}
+
+/** Olha um por um. O que a loja não deixar ler volta em `problem`, e o aviso antigo dele continua de pé. */
+async function oneByOne(ids, work) {
+  const found = [];
+  let problem = null;
+  for (const id of ids) {
+    const one = await work(id).catch((error) => { problem = problem || error; });
+    if (one) found.push(one);
+  }
+  return { found, problem };
+}
+
+/** Anúncio pelo número; o que o ERP não conhece aparece só com o número. */
+async function finder(listings) {
+  const items = new Map((await listings()).map((item) => [item.item_id, item]));
+  return (id) => items.get(id) || { title: `Anúncio ${id}` };
+}
+
+async function questions(shop, listings) {
+  const rows = await peekAll(shop, `/questions/search?seller_id=${shop.account}&api_version=4&status=UNANSWERED`, 'questions');
+  if (!rows.length) return {};
+  const itemOf = await finder(listings);
+  return {
+    found: rows.filter((row) => !row.deleted_from_listing).map((row) => {
+      const item = itemOf(row.item_id);
+      return { key: `pergunta:${row.id}`, title: 'Pergunta sem resposta', body: `${item.title}: “${String(row.text || '').trim()}”`, link: item.permalink, item_id: row.item_id, sku: item.sku };
+    })
+  };
+}
+
+/** Só conta as mensagens: abrir a conversa pela API marcaria como lida, e a pessoa nunca saberia dela. */
+async function messages(shop) {
+  const { results = [] } = await peek(shop, '/messages/unread?role=seller&tag=post_sale');
+  return {
+    found: results.filter((row) => row.count > 0).map(({ resource, count }) => {
+      const [pack] = /\d+/.exec(resource); // "/packs/<número do pedido>/sellers/<nós>"
+      return {
+        key: `mensagem:${pack}:${count}`, // chegou outra na mesma conversa: é outro aviso
+        title: count > 1 ? `${count} mensagens de cliente` : 'Mensagem de cliente',
+        body: `Pedido ${pack}. Leia e responda no Mercado Livre.`,
+        link: mercadolivre.pages.order(pack)
+      };
+    })
+  };
+}
+
+const CLAIMS = { return: 'Devolução aberta', returns: 'Devolução aberta', change: 'Troca aberta', cancel_purchase: 'Pedido de cancelamento', cancel_sale: 'Pedido de cancelamento' };
+// O começo do código do motivo diz do que o cliente reclama.
+const CLAIM_REASONS = { PNR: 'O cliente diz que não recebeu.', PDD: 'O cliente diz que veio diferente ou com defeito.' };
+
+async function claims(shop) {
+  const rows = await peekAll(shop, `/post-purchase/v1/claims/search?players.user_id=${shop.account}&players.role=respondent&status=opened`, 'data');
+  return {
+    found: rows.map((row) => {
+      const me = (row.players || []).find((player) => String(player.user_id) === String(shop.account)) || {};
+      const [until] = (me.available_actions || []).filter((action) => action.mandatory && action.due_date)
+        .map((action) => action.due_date).sort((a, b) => Date.parse(a) - Date.parse(b));
+      const isOrder = row.resource === 'order';
+      return {
+        key: `reclamacao:${row.id}`,
+        title: CLAIMS[row.type] || 'Reclamação aberta',
+        body: [
+          isOrder ? `Pedido ${row.resource_id}.` : `Reclamação ${row.id}.`,
+          CLAIM_REASONS[String(row.reason_id).slice(0, 3)],
+          until ? `Responda até ${dayOf(until)}.` : 'Veja no Mercado Livre se falta responder.'
+        ].filter(Boolean).join(' '),
+        until,
+        link: isOrder ? mercadolivre.pages.order(row.resource_id) : null
+      };
+    })
+  };
+}
+
+/** Anúncio que o Mercado Livre avisou que vai pausar por não estar no catálogo. */
+async function forewarned(shop, listings) {
+  const ids = await peekAll(shop, `/users/${shop.account}/items/search?tags=catalog_forewarning`, 'results');
+  if (!ids.length) return {};
+  const itemOf = await finder(listings);
+  return oneByOne(ids, async (id) => {
+    const { status, moderation_date: until } = await peek(shop, `/items/${id}/catalog_forewarning/date`);
+    const isOver = status === 'date_expired' || Date.parse(until) < shop.now();
+    if (!until && !isOver) return null; // ainda sem data marcada
+    const item = itemOf(id);
+    return {
+      key: `catalogo:${id}`,
+      title: isOver ? 'Acabou o prazo do anúncio' : 'Anúncio pode ser pausado',
+      body: `${item.title}. O Mercado Livre pode pausar este anúncio ${isOver ? 'a qualquer hora' : `em ${dayOf(until)}`}: ele quer o produto também no catálogo.`,
+      until,
+      link: mercadolivre.pages.listing(id),
+      item_id: id,
+      sku: item.sku
+    };
+  });
+}
+
+/**
+ * Anúncio que o próprio Mercado Livre pausou (mudança estranha de preço, muito tempo sem vender). Por fora é
+ * igual ao que a pessoa pausou: quem separa os dois é a etiqueta de penalidade e o texto dela.
+ */
+async function penalties(shop, listings) {
+  const paused = new Map((await listings()).filter((item) => item.status === 'paused' && !item.motive && item.wanted > 0).map((item) => [item.item_id, item]));
+  if (!paused.size) return {};
+  const ids = await peekAll(shop, `/users/${shop.account}/items/search?tags=moderation_penalty&status=paused`, 'results');
+  return oneByOne(ids.filter((id) => paused.has(id)), async (id) => {
+    const [last = {}] = [].concat(await peek(shop, `/moderations/last_moderation/${id}-ITM`));
+    const reason = ((last.wordings || []).find((one) => one.type === 'REASON') || {}).value || '';
+    if (!/paus/i.test(reason)) return null; // a penalidade é de outra coisa; quem pausou foi a pessoa
+    return {
+      key: `pausa:${id}`,
+      title: 'Anúncio pausado pelo Mercado Livre',
+      body: `${paused.get(id).title}. O motivo que ele deu: “${reason}”`,
+      link: mercadolivre.pages.listing(id),
+      item_id: id,
+      sku: paused.get(id).sku
+    };
+  });
+}
+
 /* ------------------------------------ loja ------------------------------------ */
 
 export const mercadolivre = {
@@ -192,6 +333,34 @@ export const mercadolivre = {
   legacyRedirect: { env: 'ML_REDIRECT_URI', path: 'ml-auth' },
   legacyNotice: 'ml-webhook',
   pollEvery: 3 * MINUTE,
+
+  // Onde a pessoa resolve, no site da loja.
+  pages: {
+    listing: (id) => `https://vendedores.mercadolivre.com.br/anuncios/lista?page=1&search=${id}`,
+    order: (id) => `https://www.mercadolivre.com.br/vendas/${id}/detalhe`
+  },
+  // Por que o anúncio parou (sub_status), em palavras de gente.
+  reasons: {
+    waiting_for_patch: 'o Mercado Livre pediu para corrigir alguma coisa; corrigido, ele volta',
+    pending_documentation: 'reclamação de marca: o Mercado Livre pede um documento',
+    held: 'o Mercado Livre está analisando',
+    forbidden: 'o Mercado Livre tirou do ar e não deixa voltar',
+    suspended: 'o Mercado Livre suspendeu',
+    suspended_for_prevention: 'o Mercado Livre suspendeu por prevenção',
+    picture_download_pending: 'as fotos ainda não carregaram no Mercado Livre',
+    picture_downloading_pending: 'as fotos ainda não carregaram no Mercado Livre'
+  },
+
+  /** O que o Mercado Livre está pedindo agora. Perguntas e mensagens a cada volta; o resto, de hora em hora. */
+  watch: (shop, { listings, full }) => ({
+    pergunta: () => questions(shop, listings),
+    mensagem: () => messages(shop),
+    ...(full ? {
+      reclamacao: () => claims(shop),
+      catalogo: () => forewarned(shop, listings),
+      pausa: () => penalties(shop, listings)
+    } : {})
+  }),
 
   authorizeUrl({ keys, redirectUri, state, challenge }) {
     return `https://auth.mercadolivre.com.br/authorization?${new URLSearchParams({

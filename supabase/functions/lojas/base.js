@@ -20,6 +20,18 @@ export const revoked = (name) => new Recusa(409, `${name}: a autorização vence
 /** Chave do aplicativo errada (ou renovada no site da loja): autorizar de novo não adianta. */
 export const badKeys = (name) => new Recusa(502, `${name} não aceitou a chave do aplicativo. Cole de novo em Lojas → Configurar → Trocar a chave.`);
 
+/** O que dizer de um erro: serve para o texto pronto da loja e para o defeito inesperado. */
+export const textOf = (error) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
+
+export const iso = (time) => new Date(time).toISOString();
+
+/** Data ou hora como a pessoa lê, no relógio de Brasília. */
+export const brasilia = (time, format) => new Date(time).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', ...format });
+export const dayOf = (time) => brasilia(time, { day: '2-digit', month: '2-digit' });
+
+/** Lista para o filtro `in` do banco. As aspas protegem código com vírgula ou parêntese. */
+export const inList = (values) => `in.${encodeURIComponent(`(${values.map((value) => `"${value.replace(/["\\]/g, '\\$&')}"`).join(',')})`)}`;
+
 export const cents = (value) => Math.round((Number(value) || 0) * 100 + 1e-7) / 100;
 
 export function base64url(bytes) {

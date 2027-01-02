@@ -389,7 +389,7 @@ test('o aparelho mostra o aviso e, ao tocar, abre a tela certa', async () => {
   let windows = [];
   const self = {
     addEventListener: (name, fn) => { listeners[name] = fn; },
-    registration: { scope: ERP, showNotification: async (title, options) => { done.push([title, options.body, options.tag, options.data.hash]); } },
+    registration: { scope: ERP, showNotification: async (title, options) => { done.push([title, options.body, options.tag, options.renotify, options.data.hash]); } },
     clients: { matchAll: async () => windows, openWindow: async (url) => { done.push(['abriu', url]); } }
   };
   vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), vm.createContext({ self, caches: {}, URL }));
@@ -401,5 +401,5 @@ test('o aparelho mostra o aviso e, ao tocar, abre a tela certa', async () => {
   await fire('notificationclick', { notification });
   windows = [{ url: `${ERP}#painel`, postMessage: (message) => done.push([message.type, message.hash]), focus: async () => done.push(['focou']) }];
   await fire('notificationclick', { notification });
-  assert.deepEqual(done, [['Vendeu!', '1× Pomada', 'v1', '#vendas'], ['The3dig ERP', '', undefined, '#painel'], ['abriu', './#vendas'], ['ABRIR', '#vendas'], ['focou']]);
+  assert.deepEqual(done, [['Vendeu!', '1× Pomada', 'v1', true, '#vendas'], ['The3dig ERP', '', undefined, false, '#painel'], ['abriu', './#vendas'], ['ABRIR', '#vendas'], ['focou']]);
 });

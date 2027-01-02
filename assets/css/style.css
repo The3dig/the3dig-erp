@@ -654,6 +654,7 @@ svg { display: block; }
 .card-icon.green { color: var(--green); background: var(--green-soft); }
 .card-icon.indigo { color: var(--brand); background: var(--brand-soft); }
 .card-icon.blue { color: var(--blue); background: var(--blue-soft); }
+.card-icon.red { color: var(--red); background: var(--red-soft); }
 
 .card-title h2 { font-size: 14px; font-weight: 700; letter-spacing: -.01em; }
 .card-title p { margin-top: 1px; font-size: 11.5px; color: var(--muted); }
@@ -4276,6 +4277,14 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .listing-actions .icon-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .hands-off { margin-top: 10px; font-size: 13px; font-weight: 550; color: var(--ink-2); }
 
+/* ---------- Atenção (Painel): o que as lojas estão pedindo ---------- */
+
+.warnings-card { margin-bottom: 16px; border-left: 3px solid var(--red); }
+.warning-row { display: flex; }
+.warning-row .listing-info { flex: 1 1 0; }
+.warning-row .listing-info strong { white-space: normal; }
+.warning-row .listing-info > span { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+
 /* ---------- Controle ---------- */
 
 #controlBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -4464,6 +4473,8 @@ button.mark:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px
   .listing-actions { grid-column: 1 / -1; }
   .listing-actions .btn { flex: 1; height: 36px; }
   .listing-stores { grid-column: 2 / -1; }
+  .warning-row { flex-wrap: wrap; align-items: flex-start; }
+  .warning-row .listing-actions { flex-basis: 100%; }
 
   .control-row { grid-template-columns: auto minmax(0, 1fr); }
   .mark-row { grid-column: 1 / -1; gap: 12px; }

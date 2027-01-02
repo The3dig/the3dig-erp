@@ -416,6 +416,7 @@
       onListings: () => Integrations.listingsChanged(),
       onMarks: () => window.ERP.Marks.changed(),
       onTasks: () => window.ERP.Control.changed(),
+      onWarnings: () => window.ERP.Vigia.changed(),
       onReload: renderAll
     });
     window.ERP.Control.refresh();
@@ -1081,6 +1082,7 @@
       renderChrome();
       VIEWS.forEach((view) => stale.add(view));
       renderView(currentView);
+      window.ERP.Vigia.render();
       if (window.ERP.Command) window.ERP.Command.renderPending();
     });
   }
