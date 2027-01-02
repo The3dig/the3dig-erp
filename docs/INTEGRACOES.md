@@ -88,6 +88,10 @@ O relógio de 1 minuto usa as extensões `pg_cron` e `pg_net`, que a migração 
 
 ## Cada loja
 
+Ao colar uma chave, o ERP diz só quantas letras vieram. O que claramente não é chave (a senha que o navegador
+ofereceu, um pedaço, texto com espaço ou @) não é guardado. O formato de cada campo fica em `GUIDES`, em
+`assets/js/integrations.js`: se uma loja mudar o dela, é lá que se acerta.
+
 ### Mercado Livre — ligado em 01/01/2027
 
 No servidor estão `ML_CLIENT_ID` e `ML_REDIRECT_URI`. A **Chave secreta** do aplicativo foi colada no
