@@ -169,6 +169,12 @@ export const magalu = {
   keyNames: ['client_id', 'client_secret'],
   pollEvery: 3 * MINUTE,
 
+  // Onde a pessoa resolve, no site da loja. O Magalu não tem página própria para cada anúncio ou pedido: abre a lista.
+  pages: {
+    listing: () => 'https://seller.magalu.com/products',
+    order: () => 'https://seller.magalu.com/pedidos'
+  },
+
   authorizeUrl: ({ keys, redirectUri, state }) => `${LOGIN}/login?${new URLSearchParams({
     client_id: keys.client_id, redirect_uri: redirectUri, scope: SCOPES.join(' '), response_type: 'code', choose_tenants: 'true', state
   }).toString().replace(/\+/g, '%20')}`,

@@ -9,18 +9,17 @@
  * Cada loja tem um arquivo que só traduz o jeito dela. Estoque, custo, lucro e "não repetir
  * pedido" são do banco (apply_order), então um aviso repetido ou atrasado nunca estraga nada. */
 import { cancelMessage, createAvisos, saleMessage, troubleMessage } from './avisos.js';
-import { base64url, chunk, DAY, ERP_URL, MINUTE, Recusa, revoked } from './base.js';
+import { base64url, chunk, DAY, ERP_URL, inList, iso, MINUTE, Recusa, revoked, textOf } from './base.js';
 import { magalu } from './magalu.js';
 import { mercadolivre } from './mercadolivre.js';
 import { shopee } from './shopee.js';
+import { createVigia } from './vigia.js';
 
 const REVIEW_EVERY = 60 * MINUTE;   // confere os anúncios e os pedidos que ainda não chegaram ao fim
 const HISTORY = 30 * DAY;           // pedidos trazidos ao ligar a loja (não mexem no estoque)
 const WORK_TIME = 100_000;          // o Supabase encerra a função em 150 s: para antes, o relógio continua
 
 const STORES = { mercadolivre, shopee, magalu };
-
-const iso = (time) => new Date(time).toISOString();
 
 /** Faz várias coisas ao mesmo tempo, sem passar de `size` por vez. */
 async function pool(list, size, work) {
@@ -76,8 +75,8 @@ export function restDb({ url, key, fetch }) {
       }
     },
     insert: (table, rows) => call('POST', table, { body: rows, prefer: 'return=minimal' }),
-    /** Só grava o que ainda não existe. */
-    insertNew: (table, rows, conflict) => call('POST', `${table}?on_conflict=${conflict}`, { body: rows, prefer: 'resolution=ignore-duplicates,return=minimal' }),
+    /** Só grava o que ainda não existe. Devolve as linhas que entraram. */
+    insertNew: (table, rows, conflict) => call('POST', `${table}?on_conflict=${conflict}`, { body: rows, prefer: 'resolution=ignore-duplicates,return=representation' }),
     upsert: (table, rows, conflict) => call('POST', `${table}?on_conflict=${conflict}`, { body: rows, prefer: 'resolution=merge-duplicates,return=minimal' }),
     /** Devolve as linhas que mudaram. */
     update: (table, query, values) => call('PATCH', `${table}?${query}`, { body: values, prefer: 'return=representation' }),
@@ -151,8 +150,9 @@ export function createLojas(options) {
     }
   }
 
-  const avisos = createAvisos({ db, http, now });
+  const avisos = (options.createAvisos || createAvisos)({ db, http, now });
   const tell = (message) => avisos.send(message).catch((error) => console.error(error.message)); // celular mudo não trava a venda
+  const vigia = createVigia({ db, log, tell, now });
 
   /* --------------------------- chaves e acesso --------------------------- */
 
@@ -247,8 +247,6 @@ export function createLojas(options) {
     return shop;
   }
 
-  const textOf = (error) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
-
   /** Deixa o erro da loja à vista no ERP (e apaga quando volta ao normal). O relógio bate todo minuto: anota uma vez só. */
   async function note(channel, error) {
     if (error && error.passing) return; // passa sozinho no próximo minuto
@@ -278,7 +276,7 @@ export function createLojas(options) {
         { short: news.short, unknown: news.unknown });
     }
     const message = isNew && ({ created: saleMessage, cancelled: cancelMessage }[out.result]);
-    if (message) await tell(message(store, news));
+    if (message) await tell(message(store, { ...news, gone: await soldOut(out.sale_id) }));
     // A loja mexeu no próprio anúncio quando vendeu ou cancelou: lê de novo em vez de adivinhar.
     // Não deu para ler? "Não sei quanto ela mostra" faz o ERP mandar a quantidade certa.
     if (isNew && ['created', 'cancelled', 'waiting'].includes(out.result)) {
@@ -289,6 +287,12 @@ export function createLojas(options) {
       }
     }
     return out;
+  }
+
+  /** Produtos que esta venda zerou. Não deu para saber? O aviso da venda sai do mesmo jeito. */
+  async function soldOut(sale) {
+    const moves = await db.select('stock_movements', `ref=eq.${encodeURIComponent(sale)}&qty_after=eq.0&delta=lt.0&select=name&order=id`).catch(() => []);
+    return moves.map((move) => move.name);
   }
 
   async function syncOrders(store, shop, market, deadline) {
@@ -360,10 +364,10 @@ export function createLojas(options) {
     const unread = new Set(found.filter((row) => row.unread).map((row) => String(row.item_id))); // existe, só não deu para ler agora
     const old = await db.select('marketplace_listings', `channel=eq.${store.id}&source=eq.api&select=id,item_id,erp_sku,status&order=id`);
     const gone = rows.length ? old.filter((row) => !current.has(row.id) && !unread.has(row.item_id)) : [];
-    const quoted = (list) => encodeURIComponent(`(${list.map((row) => `"${row.id.replace(/["\\]/g, '\\$&')}"`).join(',')})`);
-    for (const part of chunk(gone.filter((row) => !row.erp_sku), 100)) await db.remove('marketplace_listings', `id=in.${quoted(part)}`);
+    const these = (list) => `id=${inList(list.map((row) => row.id))}`;
+    for (const part of chunk(gone.filter((row) => !row.erp_sku), 100)) await db.remove('marketplace_listings', these(part));
     for (const part of chunk(gone.filter((row) => row.erp_sku && row.status !== 'closed'), 100)) {
-      await db.update('marketplace_listings', `id=in.${quoted(part)}`, { status: 'closed', locked: true });
+      await db.update('marketplace_listings', these(part), { status: 'closed', locked: true });
     }
     await db.update('marketplaces', `id=eq.${store.id}`, { last_sync: iso(now()) });
     return rows;
@@ -451,10 +455,16 @@ export function createLojas(options) {
   const marketOf = async (channel) => (await db.select('marketplaces', `id=eq.${channel}`))[0] || { id: channel };
 
   async function sync(store, deadline) {
+    const round = { store };
     try {
       const shop = await open(store);
+      round.shop = shop;
       const [listings, orders] = await allSteps(
-        () => syncListings(store, shop),
+        async () => {
+          const rows = await syncListings(store, shop);
+          round.full = true;
+          return rows;
+        },
         async () => syncOrders(store, shop, await marketOf(store.id), deadline),
         () => reviewOrders(store, shop, deadline)
       );
@@ -462,8 +472,12 @@ export function createLojas(options) {
       const linked = await db.select('marketplace_listings', `channel=eq.${store.id}&wanted=is.null&select=id&order=id`);
       return { listings: listings.length, unlinked: linked.length, newOrders: orders.created, cancelled: orders.cancelled };
     } catch (error) {
+      round.trouble = error;
       await note(store.id, error);
       throw error;
+    } finally {
+      // Arrumou na loja e tocou em Atualizar: o aviso sai da tela sem esperar o relógio.
+      if (round.shop) background(vigia.look(round, deadline));
     }
   }
 
@@ -471,27 +485,35 @@ export function createLojas(options) {
   async function tick(deadline) {
     const markets = await db.select('marketplaces', 'api_connected=is.true&enabled=is.true');
     const due = (time, every) => !time || Date.parse(time) <= now() - every;
+    const rounds = [];
     await Promise.all(markets.filter((market) => stores[market.id]).map(async (market) => {
       const store = stores[market.id];
       const wantsOrders = due(market.last_poll, store.pollEvery);
       const wantsReview = due(market.last_sync, REVIEW_EVERY);
       if (!wantsOrders && !wantsReview) return;
+      const round = { store };
+      rounds.push(round);
       try {
         const shop = await open(store);
+        round.shop = shop;
         await allSteps(
           async () => { if (wantsOrders) await syncOrders(store, shop, market, deadline); },
           async () => {
             if (!wantsReview) return;
             await syncListings(store, shop);
+            round.full = true;
             await reviewOrders(store, shop, deadline);
           }
         );
         await note(store.id, null);
       } catch (error) {
+        round.trouble = error;
         await note(store.id, error);
       }
     }));
-    return pushStock(deadline);
+    // O vigia olha enquanto o estoque sobe: nenhum espera o outro.
+    const [sent] = await Promise.all([pushStock(deadline), ...rounds.map((round) => vigia.look(round, deadline))]);
+    return sent;
   }
 
   /** Aviso da loja: só diz "olhe o pedido X". O pedido em si é sempre lido de volta na loja. */
@@ -594,6 +616,7 @@ export function createLojas(options) {
   async function disconnect(store) {
     await db.remove('marketplace_tokens', `channel=eq.${store.id}`);
     await db.update('marketplaces', `id=eq.${store.id}`, { api_connected: false, auto_stock: false, last_error: null, expired: false });
+    await vigia.forget(store);
     await log(store.id, 'ligação', 'Desligada no ERP');
   }
 

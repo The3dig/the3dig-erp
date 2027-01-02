@@ -197,6 +197,12 @@ export const shopee = {
   keyNames: ['partner_id', 'partner_key'],
   pollEvery: 3 * MINUTE,
 
+  // Onde a pessoa resolve, no site da loja. A página do pedido pede um número que a API não dá: abre a lista.
+  pages: {
+    listing: (id) => `https://seller.shopee.com.br/portal/product/${id}`,
+    order: () => 'https://seller.shopee.com.br/portal/sale/order?type=toship'
+  },
+
   authorizeUrl: ({ keys, redirectUri, state }) => `https://open.shopee.com.br/auth?${new URLSearchParams({
     partner_id: keys.partner_id, auth_type: 'seller', redirect_uri: redirectUri, response_type: 'code', state
   })}`,
