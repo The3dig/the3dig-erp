@@ -1,4 +1,4 @@
-const CACHE_NAME = 'the3dig-erp-v3.3.0';
+const CACHE_NAME = 'the3dig-erp-v3.4.0';
 const PHOTO_CACHE = 'the3dig-fotos';
 const APP_SHELL = [
   './',
@@ -19,6 +19,7 @@ const APP_SHELL = [
   './assets/js/supabase-sync.js',
   './assets/js/integrations.js',
   './assets/js/marks.js',
+  './assets/js/vigia.js',
   './assets/js/alerts.js',
   './assets/js/analytics.js',
   './assets/js/sales.js',
@@ -108,13 +109,14 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-/* Aviso de venda: o servidor das lojas manda e o aparelho mostra, mesmo com o ERP fechado. */
+/* Aviso de venda ou das lojas: o servidor manda e o aparelho mostra, mesmo com o ERP fechado. */
 self.addEventListener('push', (event) => {
   let message = {};
   try { message = event.data.json(); } catch (error) { /* aviso sem texto */ }
   event.waitUntil(self.registration.showNotification(message.title || 'The3dig ERP', {
     body: message.body || '',
     tag: message.tag,
+    renotify: Boolean(message.tag), // o servidor só manda novidade: toca mesmo que o anterior ainda esteja na tela
     icon: './assets/icons/app-192.png',
     badge: './assets/icons/aviso-96.png',
     data: { hash: message.hash || '#painel' }
