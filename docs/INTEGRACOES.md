@@ -25,6 +25,9 @@ O ERP conversa **direto** com cada loja, sem outro ERP no meio.
 
 ## Regras
 
+- **Taxa no preço planejado**: a cadastrada em Lojas → Configurar, trocada pela faixa do preço quando a loja
+  cobra diferente (`FEE_TIERS`, em `assets/js/store.js`). No Mercado Livre abaixo de R$ 19, comissão e frete
+  juntos dão cerca de 43,5% do preço, sem valor fixo (medido em 01/01/2027). Venda já gravada não muda.
 - O vínculo é pelo **SKU** do anúncio. Anúncio sem SKU (ou com SKU que o ERP não conhece) aparece em
   **Anúncios → Sem produto**: escolha o produto e o vínculo fica guardado.
 - Pedidos **pagos antes de ligar a loja** entram como histórico e **não** mexem no estoque.
