@@ -617,8 +617,9 @@
       renderPricingPreview();
     });
 
-    els.marketForm.addEventListener('input', () => {
+    els.marketForm.addEventListener('input', (event) => {
       els.marketFormError.textContent = '';
+      if (event.target.dataset.marketKey) showKeyNote(event.target);
     });
 
     if (els.simForm) {
@@ -2784,11 +2785,16 @@
     return utils.escapeHtml(value);
   }
 
+  // O campo da chave é de texto comum: em campo de senha o navegador oferece a senha do site, e ela entraria no lugar
+  // da chave. Quem esconde as letras é o CSS (.key-input). Os data-* pedem o mesmo ao 1Password, LastPass, Bitwarden e Dashlane.
+  const NOT_A_LOGIN = 'type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"';
+
   const marketKeyFields = (market, fields, hint) => `
       <div class="field-row">${fields.map((field) => `
         <label class="field">
           <span>${escapeText(field.label)}</span>
-          <input type="password" data-market-key="${field.name}" placeholder="${hint}" autocomplete="off" spellcheck="false">
+          <input class="key-input" data-market-key="${field.name}" placeholder="${hint}" ${NOT_A_LOGIN}>
+          <small class="key-note" role="status"></small>
         </label>`).join('')}
       </div>
       <button type="button" class="btn btn-primary btn-sm" data-market-keys="${market.id}">
@@ -2859,23 +2865,49 @@
       ${marketKeyFields(market, guide.missing, '')}`;
   }
 
+  const marketKeyInputs = () => $$('[data-market-key]', els.marketConnectBox);
+
+  /** Diz embaixo do campo quantas letras vieram e se servem; nunca o que foi colado. Devolve false se não dá para guardar. */
+  function showKeyNote(input, saving) {
+    const { tone, text } = Integrations.checkKey(els.marketId.value, input.dataset.marketKey, input.value);
+    const quiet = !saving && !input.value.trim(); // só apagou o campo
+    const note = input.nextElementSibling;
+    note.className = `key-note is-${tone}`;
+    note.textContent = quiet ? '' : `${saving && tone === 'bad' ? 'Não guardei. ' : ''}${text}`;
+    input.classList.toggle('is-invalid', tone === 'bad' && !quiet);
+    if (note.textContent) note.scrollIntoView({ block: 'nearest' }); // no celular ela nasce atrás do rodapé da janela
+    return tone !== 'bad';
+  }
+
   async function handleMarketKeys(marketId, button) {
-    const keys = {};
-    $$('[data-market-key]', els.marketConnectBox).forEach((input) => {
-      if (input.value.trim()) keys[input.dataset.marketKey] = input.value.trim();
-    });
-    if (!Object.keys(keys).length) {
-      els.marketFormError.textContent = 'Cole a chave que a loja mostrou.';
+    const inputs = marketKeyInputs();
+    const filled = inputs.filter((input) => input.value.trim());
+    // Em "Trocar a chave", a que ficou vazia continua como está. Na primeira vez, faltam todas as que aparecem.
+    const needed = filled.length && button.closest('details') ? filled : inputs;
+    const refused = needed.filter((input) => !showKeyNote(input, true));
+    if (refused.length) {
+      refused[0].focus();
       return;
     }
+    const keys = Object.fromEntries(filled.map((input) => [input.dataset.marketKey, input.value.trim()]));
     try {
       await withBusy(button, 'Guardando…', () => Integrations.saveKeys(marketId, keys));
-      openMarketDialog(marketId);
+      if (els.marketId.value === marketId) showMarketConnection(marketId); // pode já estar em outra loja
       renderAll();
       Toast.success('Chave guardada', Store.state.marketplaces[marketId].apiConnected ? 'Já está valendo.' : 'Agora é só conectar a loja.');
     } catch (error) {
-      els.marketFormError.textContent = error.message;
+      Toast.danger('A chave não foi guardada', error.message, 9000);
     }
+  }
+
+  /** A parte da ligação, sozinha: guardar a chave não desfaz a taxa que a pessoa estava mudando embaixo. */
+  function showMarketConnection(marketId) {
+    const market = MARKETPLACES.find((item) => item.id === marketId);
+    els.marketDialogSub.textContent = marketSituation(market).text;
+    els.marketConnectBox.innerHTML = renderMarketConnectBox(market, Store.state.marketplaces[marketId]);
+    // Falta colar chave: o cursor já espera no primeiro campo. Os de "Trocar a chave" estão recolhidos e não contam.
+    const first = marketKeyInputs().find((input) => !input.closest('details'));
+    if (first) first.focus();
   }
 
   function openMarketDialog(marketId) {
@@ -2886,7 +2918,6 @@
     els.marketFormError.textContent = '';
     els.marketId.value = marketId;
     els.marketDialogTitle.textContent = market.name;
-    els.marketDialogSub.textContent = marketSituation(market).text;
     els.marketCommission.value = String((config.fees || {}).commissionPct || 0).replace('.', ',');
     els.marketFixedFee.value = String((config.fees || {}).fixedFee || 0).replace('.', ',');
     els.marketCheapFee.textContent = Store.cheapFeeText(marketId);
@@ -2897,10 +2928,10 @@
     const still = Integrations.handsOffNames(marketId);
     els.marketHandsOff.hidden = !still.length;
     els.marketHandsOff.textContent = `Nestes o ERP não mexe em ${market.name}: ${still.join('; ')}.`;
-    els.marketConnectBox.innerHTML = renderMarketConnectBox(market, config);
     els.clearMarketBtn.hidden = !config.apiConnected;
 
     if (!els.marketDialog.open) els.marketDialog.showModal();
+    showMarketConnection(marketId); // depois de abrir: janela fechada não recebe o cursor
   }
 
   function handleMarketToggle(input) {
@@ -2919,6 +2950,12 @@
 
   async function handleMarketSubmit(event) {
     event.preventDefault();
+    // Chave colada e Enter (ou Salvar): guarda a chave. Senão a janela fecharia e ela se perderia sem aviso.
+    if (marketKeyInputs().some((input) => input.value.trim())) {
+      const button = $('[data-market-keys]', els.marketConnectBox);
+      if (!button.disabled) handleMarketKeys(els.marketId.value, button);
+      return;
+    }
     const fail = (message, input) => {
       els.marketFormError.textContent = message;
       input.focus();

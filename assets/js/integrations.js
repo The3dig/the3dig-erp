@@ -9,19 +9,23 @@
   /*
    * Como ligar cada loja. `setup` é o que fazer antes de ter as chaves; `fields` são as chaves que a
    * própria loja entrega para quem cadastra o aplicativo: a pessoa cola aqui e elas vão direto para
-   * o cofre do servidor.
+   * o cofre do servidor. `of` é como se fala da loja ("a chave do Magalu").
+   * O terceiro item de cada campo é o formato da chave: size, o tamanho exato; min, o menor que serve;
+   * digits, só número; starts, o começo. Só entra o que é certo: regra errada recusaria a chave verdadeira.
    */
   const GUIDES = {
     mercadolivre: {
+      of: 'do Mercado Livre',
       setup: [
         'Abra o site abaixo e entre com a conta da loja.',
         'Em Minhas aplicações, toque nos três pontinhos do aplicativo do ERP e em Editar. O site pode pedir um código do seu celular.',
         'Toque no olho ao lado de Chave secreta, copie, cole aqui e toque em Guardar. Depois é só conectar.'
       ],
       site: ['Abrir o Mercado Livre Developers', 'https://developers.mercadolivre.com.br/devcenter'],
-      fields: [['client_id', 'ID do aplicativo'], ['client_secret', 'Chave secreta']]
+      fields: [['client_id', 'ID do aplicativo', { digits: true }], ['client_secret', 'Chave secreta', { size: 32 }]]
     },
     magalu: {
+      of: 'do Magalu',
       note: 'Não tem fila de aprovação. Precisa do login da empresa (CNPJ) no Magalu.',
       setup: [
         'O Magalu cria o aplicativo por um programa dele, no computador. Peça para o Claude abrir.',
@@ -29,9 +33,10 @@
         'Cole aqui as duas chaves que o programa mostrar e toque em Guardar. Depois é só conectar.'
       ],
       site: ['Ver a explicação do Magalu', 'https://developers.magalu.com/docs/first-steps/create-an-application/create-application'],
-      fields: [['client_id', 'Client ID'], ['client_secret', 'Client Secret']]
+      fields: [['client_id', 'Client ID', { size: 43 }], ['client_secret', 'Client Secret', { size: 43 }]]
     },
     shopee: {
+      of: 'da Shopee',
       note: 'A Shopee só aceita loja com CNPJ e pelo menos 1 pedido nos últimos 30 dias. Ela responde em até 3 dias úteis.',
       setup: [
         'Abra o site abaixo e crie um login de desenvolvedor. Pode ser com outro e-mail e outra senha.',
@@ -40,16 +45,22 @@
         'Cole aqui o Partner ID e a Partner Key do tipo "Live" e toque em Guardar. Depois é só conectar.'
       ],
       site: ['Abrir a Shopee Open Platform', 'https://open.shopee.com/'],
-      fields: [['partner_id', 'Partner ID'], ['partner_key', 'Partner Key']]
+      fields: [['partner_id', 'Partner ID', { digits: true }], ['partner_key', 'Partner Key', { min: 40 }]]
     },
     amazon: {
+      of: 'da Amazon',
       note: 'A Amazon só libera para conta no plano Profissional, e a aprovação costuma passar de 2 semanas.',
       setup: [
         'No Seller Central, abra Apps e serviços → Desenvolver apps e peça acesso como desenvolvedor privado.',
         'Com o acesso aprovado, crie o aplicativo e autorize a sua própria loja.',
         'Cole aqui as chaves.'
       ],
-      fields: [['client_id', 'Client ID (LWA)'], ['client_secret', 'Client Secret'], ['refresh_token', 'Refresh Token'], ['seller_id', 'ID do vendedor']]
+      fields: [
+        ['client_id', 'Client ID (LWA)', { min: 40, starts: 'amzn1.application-oa2-client.' }],
+        ['client_secret', 'Client Secret', { min: 40 }], // a antiga não tem começo fixo
+        ['refresh_token', 'Refresh Token', { min: 40, starts: 'Atzr|' }],
+        ['seller_id', 'ID do vendedor', { min: 10 }]
+      ]
     },
     tiktok: {
       note: 'O TikTok só libera a ligação para lojas que têm gerente de conta. Enquanto isso, anote os anúncios no ERP: ele mostra qual quantidade corrigir.',
@@ -156,7 +167,41 @@
   const sync = (channel) => call('sync', { channel });
   const prices = (channel, dryRun) => call('prices', { channel, dryRun });
 
+  /**
+   * O que dizer da chave colada: só a quantidade, nunca o conteúdo.
+   * bad: claramente não é a chave (a senha que o navegador ofereceu, um e-mail, um pedaço) e não se guarda.
+   * warn: maior do que a que conhecemos. A loja pode ter mudado o formato, então avisa e deixa guardar.
+   */
+  function checkKey(channel, name, text) {
+    const { of, fields } = GUIDES[channel];
+    const [, label, rule] = fields.find(([id]) => id === name);
+    const value = String(text || '').trim();
+    const count = value.length;
+    const letters = `${count} ${count === 1 ? 'letra' : 'letras'}`;
+    const came = `${count === 1 ? 'Veio' : 'Vieram'} ${letters}`;
+    const least = rule.size || rule.min;
+    const bad = (why) => ({ tone: 'bad', text: why });
+
+    if (!count) return bad('Falta colar a chave.');
+    if (rule.digits) {
+      return /\D/.test(value)
+        ? bad(`${came}, e aqui vai só número. Cole o ${label} que a loja mostrou.`)
+        : { tone: 'good', text: `${count} ${count === 1 ? 'número' : 'números'}, parece certo` };
+    }
+    if (count < least) {
+      return bad(`${came}, e a chave ${of} tem ${rule.size ? '' : 'pelo menos '}${least}. ${count * 2 < least
+        ? 'Parece uma senha: cole a chave que a loja mostrou.'
+        : 'Veio cortada: copie a chave inteira.'}`);
+    }
+    if (/[\s@]/.test(value)) return bad('Tem espaço ou @ no meio, e chave de loja não tem. Cole só a chave que a loja mostrou.');
+    if (rule.starts && !value.startsWith(rule.starts)) return bad(`O ${label} ${of} começa com “${rule.starts}”. Confira se copiou o campo certo.`);
+    if (rule.size && count > rule.size) return { tone: 'warn', text: `${came}, e a chave ${of} tem ${rule.size}. Confira se copiou só a chave.` };
+    return { tone: 'good', text: `${letters}, ${rule.size ? 'tamanho certo' : 'parece certo'}` };
+  }
+
   async function saveKeys(channel, keys) {
+    const refused = Object.entries(keys).map(([name, text]) => checkKey(channel, name, text)).find((said) => said.tone === 'bad');
+    if (refused) throw new Error(refused.text);
     await call('keys', { channel, keys });
     await loadStatus();
   }
@@ -328,6 +373,7 @@
     disconnect,
     sync,
     prices,
+    checkKey,
     saveKeys,
     refreshListings,
     listingsChanged,

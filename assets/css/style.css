@@ -4238,6 +4238,18 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .market-keys summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .market-keys[open] summary { margin-bottom: 10px; }
 .market-keys .btn { margin-top: 10px; }
+.field .key-input { -webkit-text-security: disc; }
+.field .key-input::placeholder { -webkit-text-security: none; }
+/* Navegador que não sabe esconder (Firefox até a versão 113): a letra fica transparente, e a contagem embaixo diz que colou. */
+@supports not (-webkit-text-security: disc) {
+  .field .key-input, .field .key-input::selection { color: transparent; }
+  .field .key-input { caret-color: var(--ink); }
+}
+.key-note { scroll-margin: 14px; }
+.key-note:empty { display: none; }
+.field .key-note.is-good { color: var(--green); }
+.field .key-note.is-warn { color: var(--amber); }
+.field .key-note.is-bad { color: var(--red); }
 
 /* ---------- Anúncios ---------- */
 
