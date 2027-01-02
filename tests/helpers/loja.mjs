@@ -1,4 +1,5 @@
 // Banco e lojas de mentira, para testar o servidor das lojas (supabase/functions/lojas) sem rede.
+import { createAvisos } from '../../supabase/functions/lojas/avisos.js';
 import { hmac } from '../../supabase/functions/lojas/base.js';
 import { createLojas } from '../../supabase/functions/lojas/nucleo.js';
 
@@ -6,7 +7,7 @@ export const HOST = 'https://teste.supabase.co';
 export const ERP = 'https://the3dig.github.io/the3dig-erp/';
 
 /** Tabelas na memória que entendem os filtros usados pelo servidor. rpc: { nome: (args) => resposta }. */
-export function fakeDb(seed = {}, rpc = {}) {
+export function fakeDb(seed = {}, rpc = {}, now = Date.now) {
   const tables = Object.fromEntries(Object.entries(seed).map(([name, rows]) => [name, rows.map((row) => ({ ...row }))]));
   const of = (table) => { tables[table] = tables[table] || []; return tables[table]; };
   const text = (value) => (value === null || value === undefined ? null : String(value));
@@ -14,6 +15,7 @@ export function fakeDb(seed = {}, rpc = {}) {
     eq: (value, wanted) => text(value) === wanted,
     neq: (value, wanted) => value != null && text(value) !== wanted,
     lt: (value, wanted) => value != null && text(value) < wanted,
+    lte: (value, wanted) => value != null && text(value) <= wanted,
     gte: (value, wanted) => value != null && text(value) >= wanted,
     is: (value, wanted) => (text(value) || 'null') === wanted,
     in: (value, wanted) => wanted.slice(2, -2).split('","').includes(text(value))
@@ -30,17 +32,19 @@ export function fakeDb(seed = {}, rpc = {}) {
     });
     return (row) => tests.every((passes) => passes(row));
   }
-  const put = (table, rows, key, replace) => rows.forEach((row) => {
+  const put = (table, rows, key, replace) => rows.filter((row) => {
     const found = of(table).find((old) => old[key] === row[key]);
     if (!found) of(table).push({ ...row });
     else if (replace) Object.assign(found, row);
+    return !found;
   });
+  const sameKeys = (rows) => { if (new Set(rows.map((row) => Object.keys(row).sort().join())).size > 1) throw new Error('All object keys must match'); };
   return {
     tables,
     select: async (table, query) => of(table).filter(matcher(query)).map((row) => ({ ...row })),
-    insert: async (table, rows) => { of(table).push(...rows.map((row) => ({ ...row }))); },
-    insertNew: async (table, rows, key) => put(table, rows, key, false),
-    upsert: async (table, rows, key) => put(table, rows, key, true),
+    insert: async (table, rows) => { of(table).push(...rows.map((row) => ({ created_at: new Date(now()).toISOString(), ...row }))); },
+    insertNew: async (table, rows, key) => { sameKeys(rows); return put(table, rows, key, false); },
+    upsert: async (table, rows, key) => { sameKeys(rows); put(table, rows, key, true); },
     update: async (table, query, values) => of(table).filter(matcher(query)).map((row) => ({ ...Object.assign(row, values) })),
     remove: async (table, query) => { const gone = matcher(query); tables[table] = of(table).filter((row) => !gone(row)); },
     rpc: async (name, args) => { if (!rpc[name]) throw new Error(`função desconhecida: ${name}`); return rpc[name](args, tables); },
@@ -48,9 +52,10 @@ export function fakeDb(seed = {}, rpc = {}) {
   };
 }
 
-/** O servidor das lojas de pé, com uma loja de mentira (`shop`) do outro lado. */
+/** O servidor das lojas de pé, com uma loja de mentira (`shop`) do outro lado. `told`: o que tocou no celular. */
 export function startServer({ channel, shop, clock, vars, vault = [], rpc = {} }) {
   const orders = [];
+  const told = [];
   const db = fakeDb({
     marketplaces: [{ id: channel, api_connected: false, enabled: false, last_error: null, expired: false, last_poll: null, last_sync: null }],
     server_vault: vault
@@ -62,9 +67,12 @@ export function startServer({ channel, shop, clock, vars, vault = [], rpc = {} }
     next_listings_to_push: () => [],
     redeem_ticket: (args) => args.p_token === 'bilhete',
     ...rpc
-  });
+  }, () => clock.at);
   const jobs = [];
-  const lojas = createLojas({ env: (name) => vars[name] || '', db, fetch: shop.fetch, now: () => clock.at, sleep: () => new Promise((resolve) => { setTimeout(resolve, 1); }), waitUntil: (job) => jobs.push(job) });
+  const lojas = createLojas({
+    env: (name) => vars[name] || '', db, fetch: shop.fetch, now: () => clock.at, sleep: () => new Promise((resolve) => { setTimeout(resolve, 1); }), waitUntil: (job) => jobs.push(job),
+    createAvisos: (parts) => ({ ...createAvisos(parts), send: async (message) => { told.push(message); return 1; } })
+  });
   const settle = async () => { while (jobs.length) await jobs.shift(); };
   const ask = (path, init) => lojas.handle(new Request(`${HOST}/functions/v1/lojas${path}`, init));
   const act = async (action, body, headers = { Authorization: 'Bearer login-da-dona' }) => {
@@ -86,14 +94,18 @@ export function startServer({ channel, shop, clock, vars, vault = [], rpc = {} }
     orders.length = 0;
     return response.headers.get('location');
   }
-  return { db, orders, clock, ask, act, tick, notify, settle, connect, market: () => db.tables.marketplaces[0], token: () => db.tables.marketplace_tokens[0] };
+  return { db, orders, told, clock, ask, act, tick, notify, settle, connect, market: () => db.tables.marketplaces[0], token: () => db.tables.marketplace_tokens[0] };
 }
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
 /** Mercado Livre de mentira, com as manias do verdadeiro (a chave de renovação só vale uma vez). */
 export function fakeMercadoLivre({ seller = 555, nickname = 'LOJA TESTE', clock = Date.now } = {}) {
-  const ml = { seller, items: new Map(), orders: new Map(), shipments: new Map(), packs: new Map(), calls: [], down: false, refuse: null, unreadable: new Set(), noToken: null };
+  const ml = {
+    seller, items: new Map(), orders: new Map(), shipments: new Map(), packs: new Map(), calls: [], down: false, refuse: null, unreadable: new Set(), noToken: null,
+    // O que a loja pede à pessoa. `forewarned` e `penalties`: número do anúncio → a data ou o texto. `trouble`: [endereço, situação] que ela responde com erro.
+    questions: [], unread: [], claims: [], forewarned: new Map(), penalties: new Map(), trouble: null
+  };
   let serial = 0;
   let access = null;
   let refresh = null;
@@ -144,9 +156,29 @@ export function fakeMercadoLivre({ seller = 555, nickname = 'LOJA TESTE', clock 
     }
     if ((init.headers || {}).Authorization !== `Bearer ${access}`) return json({ message: 'invalid access token' }, 401);
     if (ml.refuse && ml.refuse.test(`${method} ${pathname}`)) return json({ message: 'Validation error', cause: [{ message: 'item em revisão' }] }, 400);
+    if (ml.trouble && ml.trouble[0].test(`${pathname}?${searchParams}`)) return json({ message: 'sem acesso', code: 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES' }, ml.trouble[1]);
     const [, root, id, part, tail] = pathname.split('/');
     const found = (map, key) => (map.has(key) ? json(map.get(key)) : json({ message: 'not found' }, 404));
+    const from = Number(searchParams.get('offset'));
+    const some = (list) => list.slice(from, from + Number(searchParams.get('limit')));
+    const has = (wanted) => Object.entries(wanted).every(([name, value]) => searchParams.get(name) === value);
     if (pathname === '/users/me') return json({ id: seller, nickname });
+    if (root === 'users' && searchParams.has('tags')) {
+      const ids = has({ tags: 'catalog_forewarning' }) ? [...ml.forewarned.keys()]
+        : has({ tags: 'moderation_penalty', status: 'paused' }) ? [...ml.penalties.keys()].filter((one) => ml.items.get(one).status === 'paused') : [];
+      return json({ seller_id: seller, paging: { limit: 50, offset: from, total: ids.length }, results: some(ids) });
+    }
+    if (pathname === '/questions/search' && has({ seller_id: String(seller), api_version: '4' })) {
+      const list = ml.questions.filter((one) => !searchParams.has('status') || one.status === searchParams.get('status'));
+      return json({ total: list.length, limit: 50, questions: some(list) });
+    }
+    if (pathname === '/messages/unread' && has({ role: 'seller', tag: 'post_sale' })) return json({ user_id: seller, results: ml.unread });
+    if (pathname === '/post-purchase/v1/claims/search' && has({ 'players.user_id': String(seller), 'players.role': 'respondent' })) {
+      const list = ml.claims.filter((one) => one.status === searchParams.get('status'));
+      return json({ paging: { total: list.length, offset: from, limit: 50 }, data: some(list) });
+    }
+    if (root === 'items' && part === 'catalog_forewarning') return found(ml.forewarned, id);
+    if (root === 'moderations') return found(ml.penalties, part.replace(/-ITM$/, ''));
     if (root === 'users' && part === 'items') {
       return json(searchParams.get('scroll_id') ? { results: [] } : { results: [...ml.items.keys()], scroll_id: 'mais' });
     }

@@ -5,7 +5,8 @@ import vm from 'node:vm';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-export function makeBrowser({ fetch: fakeFetch, token = 'user-token' } = {}) {
+/** `document`: só para o teste que olha o que foi desenhado. */
+export function makeBrowser({ fetch: fakeFetch, token = 'user-token', document = { readyState: 'loading', addEventListener() {} } } = {}) {
   const storage = new Map();
   const localStorage = {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -28,7 +29,7 @@ export function makeBrowser({ fetch: fakeFetch, token = 'user-token' } = {}) {
     window,
     localStorage,
     console,
-    document: { readyState: 'loading', addEventListener() {} }, // telas não são desenhadas aqui
+    document,
     fetch: (...args) => window.fetch(...args),
     setTimeout,
     clearTimeout,
