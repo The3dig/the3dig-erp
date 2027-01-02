@@ -251,6 +251,7 @@
     els.simRivalsCard = $('#simRivalsCard');
     els.simCommission = $('#simCommission');
     els.simFixedFee = $('#simFixedFee');
+    els.simCheapFee = $('#simCheapFee');
     els.simResultCard = $('#simResultCard');
     els.simSeal = $('#simSeal');
     els.simTotalFees = $('#simTotalFees');
@@ -273,6 +274,7 @@
     els.marketConnectBox = $('#marketConnectBox');
     els.marketCommission = $('#marketCommission');
     els.marketFixedFee = $('#marketFixedFee');
+    els.marketCheapFee = $('#marketCheapFee');
     els.marketAutoStock = $('#marketAutoStock');
     els.marketReserve = $('#marketReserve');
     els.marketCap = $('#marketCap');
@@ -2702,6 +2704,7 @@
       const config = Store.state.marketplaces[market.id];
       const situation = marketSituation(market);
       const fees = config.fees || { commissionPct: 0, fixedFee: 0 };
+      const cheapFee = Store.cheapFeeText(market.id);
       const live = config.apiConnected === true;
       const state = Integrations.channelState(market.id);
       const stats = Integrations.listingStats(market.id);
@@ -2755,6 +2758,7 @@
             <div class="full">
               <dt>Taxas</dt>
               <dd class="market-fee-value">${utils.formatNumber(fees.commissionPct)}% + ${utils.formatMoney(fees.fixedFee)} por unidade</dd>
+              ${cheapFee ? `<dd class="market-fee-cheap">${escapeText(cheapFee)}</dd>` : ''}
             </div>
             ${notes.length ? `<div class="full"><dt>Resolver</dt><dd><button type="button" class="text-btn is-alert" data-listings-channel="${market.id}">${notes.join(' · ')}</button></dd></div>` : ''}
             ${config.lastError && !config.expired ? `<div class="full"><dt>Último erro</dt><dd class="market-error">${escapeText(config.lastError)}</dd></div>` : ''}
@@ -2885,6 +2889,7 @@
     els.marketDialogSub.textContent = marketSituation(market).text;
     els.marketCommission.value = String((config.fees || {}).commissionPct || 0).replace('.', ',');
     els.marketFixedFee.value = String((config.fees || {}).fixedFee || 0).replace('.', ',');
+    els.marketCheapFee.textContent = Store.cheapFeeText(marketId);
     els.marketAutoStock.checked = config.autoStock === true;
     els.marketAutoStock.disabled = !config.apiConnected;
     els.marketReserve.value = config.stockReserve ? String(config.stockReserve) : '';
@@ -3162,12 +3167,13 @@
     }).join('');
   }
 
-  // As taxas vêm sempre da aba Marketplaces (nunca de uma simulação antiga guardada no
-  // aparelho), a não ser que o usuário tenha digitado outra taxa nesta sessão.
+  // As taxas vêm sempre da aba Lojas, na faixa do preço digitado (nunca de uma simulação antiga
+  // guardada no aparelho), a não ser que o usuário tenha digitado outra taxa nesta sessão.
   let simFeesEdited = false;
 
   function loadSimFees() {
-    const fees = simFeesFor(simState.channel);
+    const price = simNumber(simState.price);
+    const fees = price > 0 ? Store.feesForPrice(simState.channel, price) : simFeesFor(simState.channel);
     simState.commission = formatFeeInput(fees.commissionPct);
     simState.fixedFee = formatFeeInput(fees.fixedFee);
     els.simCommission.value = simState.commission;
@@ -3176,9 +3182,7 @@
 
   function refreshSimFees() {
     renderSimChannels();
-    if (!els.simForm) return;
-    if (!simFeesEdited) loadSimFees();
-    recalcSim();
+    if (els.simForm) recalcSim();
   }
 
   function handleSimChannelClick(event) {
@@ -3187,9 +3191,7 @@
 
     const channelId = button.dataset.simChannel;
     simState.channel = channelId;
-
     simFeesEdited = false;
-    loadSimFees();
 
     renderSimChannels();
     saveSimState();
@@ -3262,7 +3264,6 @@
     els.simPrice.value = simState.price;
     els.simQty.value = simState.qty;
     els.simExtra.value = simState.extra;
-    loadSimFees();
     if (els.simRivalsExtra) els.simRivalsExtra.value = simState.extraTerm || '';
   }
 
@@ -3344,20 +3345,20 @@
     }
   }
 
-  function simBreakevenPrice(totalCost, fixedFee, commissionPct) {
-    const factor = 1 - commissionPct / 100;
+  /**
+   * Preço que cobre o custo e deixa de lucro uma porcentagem dele (paguei R$ 15, 20% é R$ 3).
+   * Sem taxa digitada (typed), vale a da loja na faixa em que o preço sugerido cai.
+   */
+  function simPriceFor(totalCost, costPct, channelId, typed) {
+    const amount = totalCost * (1 + costPct / 100);
+    if (!typed) return utils.formatMoney(Store.priceToKeep(channelId, amount));
+    const factor = 1 - typed.commission / 100;
     if (factor <= 0) return '—';
-    return utils.formatMoney(utils.round2((totalCost + fixedFee) / factor));
-  }
-
-  // Preço para o lucro ser uma porcentagem do custo pago (paguei R$ 15, 20% é R$ 3).
-  function simTargetPrice(totalCost, fixedFee, commissionPct, costPct) {
-    const factor = 1 - commissionPct / 100;
-    if (factor <= 0) return '—';
-    return utils.formatMoney(utils.round2((totalCost * (1 + costPct / 100) + fixedFee) / factor));
+    return utils.formatMoney(utils.round2((amount + typed.fixedFee) / factor));
   }
 
   function recalcSim() {
+    if (!simFeesEdited) loadSimFees();
     const cost = simNumber(simState.cost);
     const extra = simNumber(simState.extra);
     const price = simNumber(simState.price);
@@ -3375,6 +3376,7 @@
     els.simFeesDetail.textContent = commissionPct > 0
       ? `comissão ${formatPct(commissionPct)}% (${utils.formatMoney(commissionValue)}) + tarifa ${utils.formatMoney(fixedFee)}`
       : `tarifa fixa ${utils.formatMoney(fixedFee)}`;
+    els.simCheapFee.textContent = Store.cheapFeeText(simState.channel);
 
     if (price > 0) {
       els.simProfit.textContent = utils.formatMoney(profit);
@@ -3393,8 +3395,9 @@
 
     // Empate e 20% sobre o custo saem assim que existe custo total — preço de venda é opcional.
     if (totalCost > 0) {
-      els.simBreakeven.textContent = simBreakevenPrice(totalCost, fixedFee, commissionPct);
-      els.simTarget20.textContent = simTargetPrice(totalCost, fixedFee, commissionPct, SIM_TARGET_MARGIN);
+      const typed = simFeesEdited ? { commission: commissionPct, fixedFee } : null;
+      els.simBreakeven.textContent = simPriceFor(totalCost, 0, simState.channel, typed);
+      els.simTarget20.textContent = simPriceFor(totalCost, SIM_TARGET_MARGIN, simState.channel, typed);
     } else {
       els.simBreakeven.textContent = '—';
       els.simTarget20.textContent = '—';
@@ -3493,7 +3496,8 @@
         qty: Math.max(1, Math.floor(Number(item.qty) || 1)),
         channel: MARKETPLACES.some((market) => market.id === item.channel) ? item.channel : 'mercadolivre',
         commission: Number(item.commission) || 0,
-        fixedFee: Number(item.fixedFee) || 0
+        fixedFee: Number(item.fixedFee) || 0,
+        typedFees: item.typedFees === true
       }));
   }
 
@@ -3517,7 +3521,8 @@
       qty: simQty(),
       channel: simState.channel,
       commission: simNumber(simState.commission, 99.99),
-      fixedFee: simNumber(simState.fixedFee)
+      fixedFee: simNumber(simState.fixedFee),
+      typedFees: simFeesEdited
     };
     const key = entry.name.toLocaleLowerCase('pt-BR');
     simRivalsHistory = simRivalsHistory.filter((item) => item.key !== key);
@@ -3536,7 +3541,7 @@
   function simRivalTargetPrice(entry) {
     const totalCost = utils.round2((Number(entry.cost) || 0) * (entry.qty || 1) + (Number(entry.extra) || 0));
     if (totalCost <= 0) return '—';
-    return simTargetPrice(totalCost, Number(entry.fixedFee) || 0, Number(entry.commission) || 0, SIM_TARGET_MARGIN);
+    return simPriceFor(totalCost, SIM_TARGET_MARGIN, entry.channel, entry.typedFees ? entry : null);
   }
 
   function simRivalsRowHtml(entry, index) {
@@ -3617,7 +3622,6 @@
     }
     // Taxas sempre as atuais do canal, não as do dia em que o produto foi salvo.
     simFeesEdited = false;
-    loadSimFees();
 
     els.simName.value = simState.name;
     els.simCost.value = simState.cost;

@@ -288,7 +288,7 @@
         <div class="head-actions"><button type="button" class="btn btn-ghost" data-control-refresh><svg class="icon"><use href="#i-refresh"/></svg>Atualizar</button></div>
       </div>
       ${problem ? `<p class="form-error" role="alert">${esc(problem)}</p>` : ''}
-      ${counts ? tasksHtml() + storesHtml() + productsHtml() : (problem ? '' : '<p class="form-hint">Lendo o banco…</p>')}`;
+      ${counts ? window.ERP.Team.html(tasks) + tasksHtml() + storesHtml() + productsHtml() : (problem ? '' : '<p class="form-hint">Lendo o banco…</p>')}`;
     if (html === drawn && body.firstChild) return;
     const focused = document.activeElement && document.activeElement.id === 'controlSearch';
     drawn = html;

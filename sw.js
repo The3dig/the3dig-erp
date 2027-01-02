@@ -1,4 +1,4 @@
-const CACHE_NAME = 'the3dig-erp-v3.4.0';
+const CACHE_NAME = 'the3dig-erp-v3.5.0';
 const PHOTO_CACHE = 'the3dig-fotos';
 const APP_SHELL = [
   './',
@@ -32,6 +32,7 @@ const APP_SHELL = [
   './assets/js/listings.js',
   './assets/js/bulk.js',
   './assets/js/control.js',
+  './assets/js/team.js',
   './assets/js/command.js',
   './assets/icons/the3dig-icon.svg',
   './assets/icons/app-192.png',

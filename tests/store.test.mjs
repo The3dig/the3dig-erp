@@ -139,7 +139,7 @@ test('vale a pena comprar: lucro por canal e % sobre o custo pago', () => {
   assert.equal(by.tiktok.profit, 3.61);
   assert.equal(by.tiktok.verdict, 'good');
   assert.equal(by.whatsapp.profit, 10.01);
-  assert.equal(by.mercadolivre.profit, 1.28);
+  assert.equal(by.mercadolivre.profit, 3.48, 'abaixo de R$ 19 o Mercado Livre cobra uma parte do preço');
 
   // "Pague até" realmente deixa 20% sobre o custo.
   const max = by.tiktok.maxUnitCost;
@@ -168,6 +168,76 @@ test('taxa da loja acompanha o preço; venda direta não tem taxa', () => {
   assert.equal(Store.feeAmount('whatsapp', 50), 0);
   assert.equal(Store.feeAmount('mercadolivre', 0), 0);
   assert.equal(Store.feeAmount('mercadolivre', NaN), 0);
+});
+
+test('Mercado Livre abaixo de R$ 19: a taxa toda é uma parte do preço', () => {
+  const Store = freshStore();
+  const fee = (price) => Store.feeAmount('mercadolivre', price);
+  // Medido na tela de publicar: 17,90 → 7,71 a 7,80; 18,90 → 8,12; 19,00 → 9,13; 19,90 → 9,24 a 9,34.
+  assert.deepEqual([fee(17.9), fee(18.9), fee(18.99)], [7.79, 8.22, 8.26]);
+  assert.deepEqual([fee(19), fee(19.9), fee(29.9)], [9.23, 9.34, 10.59], 'de R$ 19 para cima nada mudou');
+  const { commission, fixedFee, totalFees, profit } = Store.priceMargin(18.99, 5, 'mercadolivre');
+  assert.deepEqual([commission, fixedFee, totalFees, profit], [8.26, 0, 8.26, 5.73]);
+
+  // O que a pessoa configura na aba Lojas vale de R$ 19 para cima.
+  Store.saveMarketplace('mercadolivre', { fees: { commissionPct: 10, fixedFee: 3 } });
+  assert.deepEqual([fee(18.99), fee(19)], [8.26, 4.9]);
+
+  // As outras lojas continuam nos mesmos limites, e nenhuma tem a faixa dos baratos.
+  const pct = (channel, prices) => prices.map((price) => Store.feesForPrice(channel, price).commissionPct);
+  assert.deepEqual(pct('shopee', [0, 18.99, 79.99, 80]), [20, 20, 20, 14]);
+  assert.deepEqual([99.99, 100, 199.99, 200].map((price) => Store.feesForPrice('shopee', price).fixedFee), [16, 20, 20, 26]);
+  assert.deepEqual(pct('tiktok', [0, 18.99, 49.99, 50]), [16, 16, 16, 12]);
+  assert.deepEqual(pct('amazon', [0, 18.99, 500]), [15, 15, 15]);
+});
+
+test('a taxa dos baratos em palavras, só na loja e no preço em que ela vale', () => {
+  const Store = freshStore();
+  const words = 'Abaixo de R$ 19, comissão e frete juntos dão cerca de 43,5% do preço';
+  assert.equal(Store.cheapFeeText('mercadolivre'), words);
+  assert.equal(Store.cheapFeeText('mercadolivre', 18.99), words);
+  assert.equal(Store.cheapFeeText('mercadolivre', 19), '');
+  assert.equal(Store.cheapFeeText('shopee'), '');
+  assert.equal(Store.cheapFeeText('whatsapp'), '');
+  const note = (channel, price) => Store.purchaseQuote({ cost: 5, price }, channel).note;
+  assert.deepEqual([note('mercadolivre', 15), note('mercadolivre', 19), note('shopee', 15), note('whatsapp', 15)], [words, '', '', '']);
+});
+
+test('preço para cobrir o custo: a taxa é a da faixa em que o preço cai', () => {
+  const Store = freshStore();
+  assert.equal(Store.priceToKeep('mercadolivre', 10), 17.7);
+  assert.equal(Store.priceToKeep('mercadolivre', 12), 21.54, 'pelos 43,5% daria 21,24, que já não é barato');
+  assert.equal(Store.priceToKeep('shopee', 60), 88.37);
+  assert.equal(Store.priceToKeep('tiktok', 60), 75);
+  assert.equal(Store.priceToKeep('amazon', 10), 14.12);
+  ['mercadolivre', 'shopee', 'amazon', 'magalu', 'shein', 'tiktok'].forEach((channel) => [1, 9.9, 10.73, 10.735, 10.74, 38, 59.5, 70, 155].forEach((amount) => {
+    const price = Store.priceToKeep(channel, amount);
+    const left = price - Store.feeAmount(channel, price);
+    assert.ok(left > amount - 0.011, `${channel}: por ${price} sobram ${left}, e precisava de ${amount}`);
+  }));
+  // Com uma taxa menor de R$ 19 para cima, o primeiro preço da faixa já cobre.
+  Store.saveMarketplace('mercadolivre', { fees: { commissionPct: 10, fixedFee: 3 } });
+  assert.equal(Store.priceToKeep('mercadolivre', 12), 19);
+});
+
+test('taxa guardada dos baratos: acerta o preço planejado, nunca a venda já gravada', () => {
+  const Store = freshStore();
+  Store.saveProduct({
+    sku: 'BAR-1', name: 'Barato', price: 17.9, cost: 5, stock: 3, minStock: 0,
+    channelPrices: { mercadolivre: { price: 17.9, fees: 9.09 }, shopee: { price: 17.9, fees: 8.57 } }
+  });
+  Store.saveProduct({ sku: 'CARO-1', name: 'Caro', price: 29.9, cost: 9, stock: 3, minStock: 0, channelPrices: { mercadolivre: { price: 29.9, fees: 10.59 } } });
+  Store.replaceSales([{
+    id: 'v1', at: new Date().toISOString(), channel: 'Mercado Livre', channelId: 'mercadolivre',
+    items: [{ sku: 'BAR-1', name: 'Barato', qty: 1, unitPrice: 17.9, fees: 9.09, cost: 5, profit: 3.81 }]
+  }]);
+  const sales = JSON.stringify(Store.state.sales);
+  assert.match(sales, /9\.09/);
+  assert.equal(Store.recalcFees('mercadolivre'), 1, 'só o barato estava errado');
+  const prices = JSON.parse(JSON.stringify(Store.findBySku('BAR-1').channelPrices));
+  assert.deepEqual(prices, { mercadolivre: { price: 17.9, fees: 7.79 }, shopee: { price: 17.9, fees: 8.57 } });
+  assert.equal(JSON.stringify(Store.state.sales), sales);
+  assert.equal(Store.recalcFees('mercadolivre'), 0, 'rodar de novo não muda nada');
 });
 
 test('mudou a comissão: refaz a taxa sem mexer no preço', () => {

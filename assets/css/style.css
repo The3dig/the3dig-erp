@@ -4227,6 +4227,7 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 
 .market-say { margin-bottom: 12px; font-size: 12.5px; color: var(--ink-2); }
 .market-meta dd .text-btn { white-space: normal; }
+.market-meta dd.market-fee-cheap { font-size: 10.5px; font-weight: 500; line-height: 1.4; white-space: normal; color: var(--muted); }
 .guide-steps { display: grid; gap: 7px; margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 .guide-steps li::marker { font-weight: 650; color: var(--brand); }
 .guide-links { display: grid; gap: 8px; margin: 0; padding: 11px 12px; border-radius: 9px; background: var(--surface-2); }
@@ -4315,6 +4316,21 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .store-progress .space-bar { display: block; height: 6px; }
 .store-progress .space-bar span { min-width: 0; background: var(--green); }
 .store-progress small { font-size: 12px; color: var(--muted); }
+.control-team summary { padding: 16px 20px; cursor: pointer; list-style: none; }
+.control-team summary::-webkit-details-marker { display: none; }
+.control-team summary:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius); }
+.team-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+.team-head .icon { grid-area: 1 / 2 / span 2; color: var(--muted); transition: transform .12s ease; }
+.control-team[open] .team-head .icon { transform: rotate(90deg); }
+.team-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.team-card { grid-template-columns: auto minmax(0, 1fr); align-items: center; align-content: start; gap: 5px 8px; }
+.team-card strong, .team-card small { grid-column: 1 / -1; }
+.team-card strong { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+.team-card em { justify-self: end; font-size: 12px; font-style: normal; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.team-card small { display: -webkit-box; overflow: hidden; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.team-part { display: grid; gap: 8px; }
+.team-part .task-group { padding: 0; }
+.team-part ul { display: grid; gap: 10px; }
 .control-tasks { padding-bottom: 8px; }
 .task-group { display: flex; align-items: center; gap: 7px; padding: 10px 20px 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .task-group.is-agora { color: var(--brand); }
@@ -4490,7 +4506,7 @@ button.mark:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px
   .task-row .status-pill { grid-column: 2; grid-row: 2; justify-self: start; }
   .task-row .icon-btn { grid-column: 3; grid-row: 1; }
   .task-row .task-check { grid-row: span 2; width: 30px; height: 30px; }
-  .task-group, .task-done summary { padding-left: 14px; padding-right: 14px; }
+  .task-group, .task-done summary, .control-team summary { padding-left: 14px; padding-right: 14px; }
   .photo-send .btn { flex: 1 1 100%; height: 42px; }
 
   .bulk-row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px; }
