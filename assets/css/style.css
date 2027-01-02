@@ -4343,6 +4343,14 @@ tr.is-parked .thumb-btn, tr.is-parked .prod-info > strong, tr.is-parked .col-cha
 .team-part { display: grid; gap: 8px; }
 .team-part .task-group { padding: 0; }
 .team-part ul { display: grid; gap: 10px; }
+.control-photos { border-left: 3px solid var(--brand); }
+.control-photos .bulk-top > div { flex: 1 1 260px; }
+.shoot-list { border-top: 1px solid var(--line); }
+.shoot-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.shoot-row:last-child { border-bottom: 0; }
+.shoot-info { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.shoot-info strong { font-size: 15px; font-weight: 600; }
+.shoot-info p { font-size: 14px; line-height: 1.5; color: var(--ink-2); white-space: pre-line; overflow-wrap: anywhere; }
 .control-tasks { padding-bottom: 8px; }
 .task-group { display: flex; align-items: center; gap: 7px; padding: 10px 20px 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .task-group.is-agora { color: var(--brand); }
@@ -4514,6 +4522,9 @@ button.mark:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px
   .store-progress-top em { flex-basis: 100%; }
   .mark-list .listing-actions { grid-column: auto; }
   .control-row .listing-actions .btn { height: 40px; }
+  .control-photos .bulk-top { padding: 14px; }
+  .shoot-row { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 14px; }
+  .shoot-row .btn { grid-column: 1 / -1; height: 46px; font-size: 15px; }
   .task-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 14px; }
   .task-row .status-pill { grid-column: 2; grid-row: 2; justify-self: start; }
   .task-row .icon-btn { grid-column: 3; grid-row: 1; }
